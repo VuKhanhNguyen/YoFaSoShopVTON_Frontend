@@ -1,6 +1,7 @@
 import { memo } from "react";
 import {
   Dimensions,
+  Pressable,
   StyleProp,
   StyleSheet,
   Text,
@@ -135,15 +136,17 @@ export const ProductCard = memo(function ProductCard({
   };
 
   return (
-    <ScalePressable
+    <Pressable
       accessibilityRole="button"
       accessibilityLabel={`Xem ${item.name}`}
-      activeScale={0.97}
+      unstable_pressDelay={35}
+      android_ripple={{ color: "rgba(15, 23, 42, 0.06)", foreground: true }}
       onPress={handleOpen}
-      style={[
+      style={({ pressed }) => [
         st.cardWrapper,
         { width: cardW },
         stagger && isRightCol && st.staggerMargin,
+        pressed && st.cardPressed,
         style,
       ]}
     >
@@ -153,7 +156,7 @@ export const ProductCard = memo(function ProductCard({
           style={st.cardImage}
           contentFit="cover"
           borderRadius={Radii.lg}
-          priority="high"
+          priority={index < 4 ? "high" : "normal"}
           iconSize={26}
         />
 
@@ -247,13 +250,16 @@ export const ProductCard = memo(function ProductCard({
           )}
         </View>
       </View>
-    </ScalePressable>
+    </Pressable>
   );
 });
 
 const st = StyleSheet.create({
   cardWrapper: {
     marginBottom: 14,
+  },
+  cardPressed: {
+    opacity: 0.92,
   },
   staggerMargin: {
     marginTop: 18,

@@ -15,6 +15,7 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { router } from "expo-router";
+import { Image as ExpoImage } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import { File as ExpoFile } from "expo-file-system";
 import { Ionicons } from "@expo/vector-icons";
@@ -27,6 +28,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Colors, Fonts, Radii, Shadows } from "@/constants/theme";
+import { tenTrangThaiDonHang } from "@/lib/orders-data";
 import { api, chatImageSource, publicUrl } from "@/lib/api";
 import { useChatModal, type ChatChannel } from "@/lib/chat-context";
 import { useSession } from "@/lib/session";
@@ -210,10 +212,11 @@ export const FloatingChatBubble = memo(function FloatingChatBubble() {
           accessibilityLabel="Mở Trợ lý AI và Live Chat Chủ shop YoFaSo"
           style={[st.fabCircle, animStyle]}
         >
-          <Image
-            source={require("../../../assets/brand/AIChatbox.png")} 
+          <ExpoImage
+            source={require("../../../assets/brand/AIChatbox.png")}
             style={{ width: 32, height: 32, borderRadius: 16 }}
-            resizeMode="cover"
+            contentFit="cover"
+            cachePolicy="memory-disk"
           />
           {unreadShopCount > 0 && (
             <View style={st.fabBadge}>
@@ -560,7 +563,7 @@ export const ChatSheetModal = memo(function ChatSheetModal() {
                   <View style={{ flex: 1 }}>
                     <Text style={st.orderTitle}>Đơn {o.orderId}</Text>
                     <Text style={st.orderSub}>
-                      {o.status} · {formatPrice(o.total)}
+                      {(o as any).statusLabel || tenTrangThaiDonHang(o.status)} · {formatPrice(o.total)}
                     </Text>
                   </View>
                   <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} />
@@ -620,6 +623,8 @@ export const ChatSheetModal = memo(function ChatSheetModal() {
     },
     [aiSessionId, closeChat, handleSend],
   );
+
+  if (!isOpen) return null;
 
   return (
     <Modal
@@ -762,15 +767,16 @@ export const ChatSheetModal = memo(function ChatSheetModal() {
                   ) : (
                     <View style={st.emptyWrap}>
                       <View style={st.emptyIcon}>
-                       <Image
-  source={
-    channel === "TRO_LY_AI"
-      ? require("../../../assets/brand/AIChatbox.png")
-      : require("../../../assets/brand/ShopChatbox.png") // Đổi lại đường dẫn ảnh shop
-  }
-  style={{ width: 40, height: 40, borderRadius: 13 }}
-  resizeMode="cover"
-/>
+                       <ExpoImage
+                         source={
+                           channel === "TRO_LY_AI"
+                             ? require("../../../assets/brand/AIChatbox.png")
+                             : require("../../../assets/brand/ShopChatbox.png")
+                         }
+                         style={{ width: 40, height: 40, borderRadius: 13 }}
+                         contentFit="cover"
+                         cachePolicy="memory-disk"
+                       />
                       </View>
                       <Text style={st.emptyTitle}>
                         {channel === "TRO_LY_AI"

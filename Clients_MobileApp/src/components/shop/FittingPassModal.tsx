@@ -121,15 +121,25 @@ export function FittingPassModal({
 
   const isMultiItem = items.length > 1;
   const qrSize = isMultiItem ? 154 : 176;
+  const rawTierText = String(liveScore?.tierLabel || session.tierLabel || "").trim();
+  const mappedTierText =
+    rawTierText === "RECOMMENDED"
+      ? "Nên phối"
+      : rawTierText === "ACCEPTABLE"
+      ? "Chấp nhận được"
+      : rawTierText === "NEEDS_ADJUSTMENT"
+      ? "Cần điều chỉnh"
+      : rawTierText === "NOT_RECOMMENDED"
+      ? "Không nên phối"
+      : rawTierText;
   const tierHeading =
     vtonScore > 0
       ? String(
-          liveScore?.tierLabel ||
-            session.tierLabel ||
+          mappedTierText ||
             (vtonScore >= 85
-              ? "RẤT HỢP · RECOMMENDED"
+              ? "NÊN PHỐI · TÔN DÁNG"
               : vtonScore >= 70
-              ? "PHỐI ỔN · ACCEPTABLE"
+              ? "CHẤP NHẬN ĐƯỢC"
               : "CẦN ĐIỀU CHỈNH")
         ).toUpperCase()
       : "CHƯA CHẤM ĐIỂM";

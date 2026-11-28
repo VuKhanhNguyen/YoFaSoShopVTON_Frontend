@@ -39,7 +39,7 @@ export function mapOrderToStop(o: any): Stop {
     o.note ||
     (o.payment === "VIETQR" || (o.paymentMethod && String(o.paymentMethod).includes("VIETQR"))
       ? "Đã thanh toán online"
-      : "Cho xem hàng, không cho thử");
+      : "Cho xem hàng, cho thử hàng");
   const soLanGiao = Number(o.soLanGiao ?? 0);
   let status: ShipStatus = "DANG_GIAO_HANG";
   if (o.status === "HOAN_TAT") status = "HOAN_TAT";

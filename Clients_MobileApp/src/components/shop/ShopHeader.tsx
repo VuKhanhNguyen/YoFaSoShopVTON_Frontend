@@ -1,7 +1,6 @@
 import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AppState,
-  Image,
   Platform,
   StatusBar as RNStatusBar,
   StyleProp,
@@ -10,6 +9,7 @@ import {
   View,
   ViewStyle,
 } from "react-native";
+import { Image as ExpoImage } from "expo-image";
 import { router, useFocusEffect, useIsFocused } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -100,7 +100,7 @@ const NotificationActionButton = memo(function NotificationActionButton({
       return;
     }
 
-    if (count > prev || hasUnread) {
+    if (count > prev) {
       bellRotation.value = withSequence(
         withDelay(120, withTiming(-14, { duration: 85, easing: Easing.out(Easing.quad) })),
         withTiming(12, { duration: 95, easing: Easing.inOut(Easing.quad) }),
@@ -113,6 +113,8 @@ const NotificationActionButton = memo(function NotificationActionButton({
         withSpring(1.18, { damping: 10, stiffness: 320 }),
         withSpring(1, SPRING_SNAPPY)
       );
+    } else {
+      badgeScale.value = 1;
     }
 
     return () => {
@@ -257,13 +259,14 @@ export const ShopHeader = memo(function ShopHeader({
 
   const needsInternalCart = showCart && externalCartCount === undefined && !!user;
   const cartState = useResource<Row[]>(needsInternalCart ? "/cart" : null);
+  const { reloadIfStale: reloadCartIfStale } = cartState;
 
   useFocusEffect(
     useCallback(() => {
       if (needsInternalCart) {
-        cartState.reload();
+        reloadCartIfStale(20000);
       }
-    }, [needsInternalCart, cartState.reload])
+    }, [needsInternalCart, reloadCartIfStale])
   );
 
   const cartCount =
@@ -315,10 +318,11 @@ export const ShopHeader = memo(function ShopHeader({
         {/* Brand Block */}
         <View style={st.brandBlock}>
           {showLogo ? (
-            <Image
+            <ExpoImage
               source={require("@/assets/brand/logo.png")}
               style={st.brandLogo}
-              resizeMode="contain"
+              contentFit="contain"
+              cachePolicy="memory-disk"
             />
           ) : (
             <Text style={st.brandTitle}>{title}</Text>

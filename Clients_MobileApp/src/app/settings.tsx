@@ -786,7 +786,7 @@ function SettingsContent() {
                   />
                 ) : (
                   <Text style={pushToken ? st.unlinkBtnText : st.linkBtnText}>
-                    {pushToken ? "Tắt Push" : "Bật Push"}
+                    {pushToken ? "Tắt" : "Bật"}
                   </Text>
                 )}
               </Pressable>
@@ -859,7 +859,7 @@ function SettingsContent() {
           {/* OTP Section */}
           <View style={st.inputGroup}>
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-              <Text style={st.inputLabel}>Mã xác thực OTP (Bắt buộc)</Text>
+              <Text style={st.inputLabel}>Mã xác thực OTP</Text>
               <Pressable
                 disabled={otpCooldown > 0 || passwordBusy}
                 onPress={handleRequestOtp}

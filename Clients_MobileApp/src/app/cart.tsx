@@ -108,12 +108,16 @@ export default function CartScreen() {
     }
   }, [userOrders, voucherApplied, voucherCode]);
 
+  const { reloadIfStale: reloadCartIfStale } = state;
+  const { reloadIfStale: reloadOrdersIfStale } = ordersState;
+  const { reloadIfStale: reloadPromosIfStale } = promotionsState;
+
   useFocusEffect(
     useCallback(() => {
-      state.reload();
-      ordersState.reload();
-      promotionsState.reload();
-    }, [state.reload, ordersState.reload, promotionsState.reload])
+      reloadCartIfStale(15000);
+      reloadOrdersIfStale(15000);
+      reloadPromosIfStale(30000);
+    }, [reloadCartIfStale, reloadOrdersIfStale, reloadPromosIfStale])
   );
 
   const handleRefresh = useCallback(() => {

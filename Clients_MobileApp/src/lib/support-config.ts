@@ -31,7 +31,7 @@ export const SUPPORT_FAQS = [
   {
     id: "vton",
     title: "Hướng dẫn chụp ảnh thử đồ ảo AI VTON đẹp & chính xác",
-    body: "• Đứng thẳng mặt hướng về camera, đủ ánh sáng đều, nền gọn gàng.\n• Thử áo (upper_body): ảnh nửa người (HALF_BODY) hoặc toàn thân (FULL_BODY).\n• Thử quần/váy/đầm (lower_body / dress): bắt buộc ảnh toàn thân (FULL_BODY) để AI chấm điểm tỉ lệ 1/3 – 2/3 chuẩn xác.",
+    body: "• Đứng thẳng mặt hướng về camera, đủ ánh sáng đều, nền gọn gàng.\n• Thử áo: dùng ảnh chụp nửa thân hoặc toàn thân.\n• Thử quần, chân váy hoặc đầm liền: bắt buộc ảnh chụp toàn thân để AI chấm điểm tỉ lệ 1/3 – 2/3 chuẩn xác.",
   },
   {
     id: "o2o",

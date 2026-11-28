@@ -246,7 +246,7 @@ export default function InboxScreen() {
         </Text>
         {!!user && (
           <Pressable onPress={() => router.push("/settings")} hitSlop={8}>
-            <Text style={st.settingsLink}>Cài đặt Push</Text>
+            <Text style={st.settingsLink}>Cài đặt thông báo</Text>
           </Pressable>
         )}
       </View>
@@ -378,7 +378,7 @@ export default function InboxScreen() {
                       onPress={handleNavigateFromModal}
                     >
                       <Text style={st.modalPrimaryText}>{selectedTarget.label}</Text>
-                      <Ionicons name="arrow-forward" size={15} color={Colors.canvas} />
+                      
                     </Pressable>
                   )}
                 </View>

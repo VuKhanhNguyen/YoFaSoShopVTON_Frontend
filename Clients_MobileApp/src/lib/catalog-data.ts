@@ -33,11 +33,15 @@ export interface SanPham {
   bienThe: BienTheSanPham[];
 }
 
+const VND_FORMATTER = new Intl.NumberFormat("vi-VN", {
+  style: "currency",
+  currency: "VND",
+});
+
 export const formatVND = (n: number | string | undefined | null): string => {
-  if (n === undefined || n === null || isNaN(Number(n))) return "0 ₫";
-  return new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" })
-    .format(Number(n))
-    .replace("₫", "đ");
+  const num = Number(n);
+  if (n === undefined || n === null || Number.isNaN(num)) return "0 ₫";
+  return VND_FORMATTER.format(num).replace("₫", "đ");
 };
 
 /**

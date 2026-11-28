@@ -449,7 +449,7 @@ export async function exportPickListPdf(orders: WhOrder[], groups: PickGroup[]):
   y += 50;
   ctx.fillStyle = "#64748b";
   ctx.font = `500 20px ${FONT_SANS}`;
-  ctx.fillText("48 Cao Thắng, Q. Hải Châu, TP. Đà Nẵng · Phân hệ Kho bãi (RBAC — Ẩn đơn giá)", W / 2, y);
+  ctx.fillText("48 Cao Thắng, Q. Hải Châu, TP. Đà Nẵng · Phân hệ Kho hàng", W / 2, y);
   y += 42;
   drawRule(ctx, padX, W - padX, y, false, "#0f172a");
   y += 32;

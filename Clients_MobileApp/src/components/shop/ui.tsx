@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Ionicons } from "@expo/vector-icons";
+import { Image as ExpoImage } from "expo-image";
 import { strength } from "@/lib/validation";
 import { noteActivity } from "@/lib/api";
 import {
   Animated,
   Dimensions,
-  Image,
   KeyboardAvoidingView,
   Modal,
   PanResponder,
@@ -30,7 +30,7 @@ import Reanimated, {
   withRepeat,
   withTiming,
 } from "react-native-reanimated";
-import { Colors, Fonts, Radii, Shadows, Spacing } from "@/constants/theme";
+import { Colors, Fonts, Radii, Shadows } from "@/constants/theme";
 import { ScalePressable } from "./MotionPrimitives";
 import { ListCardSkeleton } from "./Skeleton";
 
@@ -77,10 +77,11 @@ export function Logo({
   }[size];
 
   return (
-    <Image
+    <ExpoImage
       source={require("../../../assets/brand/logo.png")}
       accessibilityLabel="YoFaSo Shop"
-      resizeMode="contain"
+      contentFit="contain"
+      cachePolicy="memory-disk"
       style={[dims, style]}
     />
   );
@@ -464,14 +465,15 @@ export function Sheet({
   children: ReactNode;
   scrollable?: boolean;
 }) {
-  const [modalVisible, setModalVisible] = useState(visible);
-  const panY = useRef(new Animated.Value(SCREEN_HEIGHT)).current;
-  const backdropOpacity = useRef(new Animated.Value(0)).current;
+  const [closing, setClosing] = useState(false);
+  const [panY] = useState(() => new Animated.Value(SCREEN_HEIGHT));
+  const [backdropOpacity] = useState(() => new Animated.Value(0));
+  const prevVisibleRef = useRef(false);
 
-  // Open / Close driven by prop
+  // Open / Close driven by prop without synchronous setState-in-effect
   useEffect(() => {
     if (visible) {
-      setModalVisible(true);
+      prevVisibleRef.current = true;
       panY.setValue(SCREEN_HEIGHT);
       backdropOpacity.setValue(0);
       Animated.parallel([
@@ -486,7 +488,8 @@ export function Sheet({
           useNativeDriver: true,
         }),
       ]).start();
-    } else {
+    } else if (prevVisibleRef.current) {
+      prevVisibleRef.current = false;
       Animated.parallel([
         Animated.timing(panY, {
           toValue: SCREEN_HEIGHT,
@@ -499,13 +502,14 @@ export function Sheet({
           useNativeDriver: true,
         }),
       ]).start(() => {
-        setModalVisible(false);
+        setClosing(false);
       });
     }
   }, [visible, panY, backdropOpacity]);
 
   // Smooth dismiss handler
   const handleDismiss = () => {
+    setClosing(true);
     Animated.parallel([
       Animated.timing(panY, {
         toValue: SCREEN_HEIGHT,
@@ -518,6 +522,7 @@ export function Sheet({
         useNativeDriver: true,
       }),
     ]).start(() => {
+      setClosing(false);
       onClose();
     });
   };
@@ -537,9 +542,8 @@ export function Sheet({
           }
         },
         onPanResponderRelease: (_, gestureState) => {
-          // If dragged down past 80px or flicked down with velocity > 0.4
           if (gestureState.dy > 80 || gestureState.vy > 0.4) {
-            // Dismiss immediately without flashing back
+            setClosing(true);
             Animated.parallel([
               Animated.timing(panY, {
                 toValue: SCREEN_HEIGHT,
@@ -552,10 +556,10 @@ export function Sheet({
                 useNativeDriver: true,
               }),
             ]).start(() => {
+              setClosing(false);
               onClose();
             });
           } else {
-            // Spring back to open
             Animated.parallel([
               Animated.spring(panY, {
                 toValue: 0,
@@ -574,9 +578,12 @@ export function Sheet({
     [onClose, panY, backdropOpacity]
   );
 
+  const isModalVisible = visible || closing;
+  if (!isModalVisible) return null;
+
   return (
     <Modal
-      visible={modalVisible}
+      visible={isModalVisible}
       transparent
       animationType="none"
       onRequestClose={handleDismiss}

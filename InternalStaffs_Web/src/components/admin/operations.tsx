@@ -146,9 +146,12 @@ export function AdminOperations({
       pushToast({
         tone: "success",
         title: `Đã gửi thông báo tới ${res.sentCount} khách hàng`,
-        detail: `Nhóm đối tượng: ${res.targetTier === "ALL" ? "Toàn bộ khách hàng" : `Hạng ${res.targetTier}`}`,
+        detail: `Nhóm đối tượng: ${res.targetTier === "ALL" ? "Toàn bộ khách hàng" : `Hạng ${vnLabel(res.targetTier)}`}`,
       });
-      log("Phát thông báo hàng loạt", `${title} (${res.sentCount} khách hàng · ${broadcastTier})`);
+      log(
+        "Phát thông báo hàng loạt",
+        `${title} (${res.sentCount} khách hàng · ${broadcastTier === "ALL" ? "Toàn bộ" : `Hạng ${vnLabel(broadcastTier)}`})`,
+      );
       setBroadcastOpen(false);
       setBroadcastTitle("");
       setBroadcastContent("");
@@ -825,7 +828,7 @@ export function AdminOperations({
   return (
     <>
       <PageHeading
-        eyebrow="Retail operations · Community"
+        eyebrow="Hoạt động bán lẻ · Cộng đồng"
         title="Đơn hàng, khuyến mãi & khách hàng"
         detail="Quản trị đa kênh · Quản lý đơn hàng, mã giảm giá, kiểm duyệt đánh giá và hồ sơ khách hàng"
       />
@@ -1170,7 +1173,7 @@ export function AdminOperations({
             unit="chương trình"
           />
           <p className="mt-3 text-xs text-muted-foreground">
-            Hiển thị {filteredVouchers.length} chương trình · Dữ liệu đồng bộ trực tiếp từ bảng <code>KhuyenMai</code>.
+            Hiển thị {filteredVouchers.length} chương trình.
           </p>
         </>
       )}
@@ -1518,7 +1521,7 @@ export function AdminOperations({
           />
 
           <p className="mt-3 text-xs text-muted-foreground">
-            Hiển thị {filteredReviews.length} đánh giá · Dữ liệu đồng bộ trực tiếp từ bảng <code>DanhGiaSanPham</code>.
+            Hiển thị {filteredReviews.length} đánh giá.
           </p>
         </>
       )}
@@ -1587,7 +1590,7 @@ export function AdminOperations({
               </thead>
               <tbody>
                 {paginatedCustomers.map((c) => {
-                  const mb = MEMBERSHIP_LABELS[c.membership] ?? { label: c.membership, tone: "neutral" };
+                  const mb = MEMBERSHIP_LABELS[c.membership] ?? { label: vnLabel(c.membership), tone: "neutral" };
                   const isLocked = c.status === "KHOA_TAM_THOI";
                   return (
                     <tr
@@ -1611,7 +1614,7 @@ export function AdminOperations({
                       <td>
                         <Badge tone={mb.tone}>{mb.label}</Badge>
                       </td>
-                      <td className="text-xs">{GENDER_LABELS[c.gender] || c.gender}</td>
+                      <td className="text-xs">{GENDER_LABELS[c.gender] || vnLabel(c.gender)}</td>
                       <td>
                         <Badge tone={isLocked ? "danger" : "success"}>
                           {isLocked ? "Khóa tạm thời" : "Hoạt động"}
@@ -1663,7 +1666,7 @@ export function AdminOperations({
             unit="khách hàng"
           />
           <p className="mt-3 text-xs text-muted-foreground">
-            Hiển thị {filteredCustomers.length} khách hàng · Dữ liệu đồng bộ trực tiếp từ bảng <code>NguoiDung</code> và <code>SoDiaChi</code>.
+            Hiển thị {filteredCustomers.length} khách hàng.
           </p>
         </>
       )}
@@ -1680,11 +1683,11 @@ export function AdminOperations({
           description={
             customerToToggle.status === "HOAT_DONG" ? (
               <span>
-                Tài khoản <strong>{customerToToggle.fullName}</strong> (@{customerToToggle.username} · {customerToToggle.phone ? `SĐT ${customerToToggle.phone}` : "Chưa có SĐT"}) sẽ bị chuyển sang trạng thái <code>KHOA_TAM_THOI</code>. Khách hàng sẽ không thể đăng nhập hoặc đặt đơn mới.
+                Tài khoản <strong>{customerToToggle.fullName}</strong> (@{customerToToggle.username} · {customerToToggle.phone ? `SĐT ${customerToToggle.phone}` : "Chưa có SĐT"}) sẽ bị chuyển sang trạng thái <strong>{vnLabel("KHOA_TAM_THOI")}</strong>. Khách hàng sẽ không thể đăng nhập hoặc đặt đơn mới.
               </span>
             ) : (
               <span>
-                Tài khoản <strong>{customerToToggle.fullName}</strong> (@{customerToToggle.username}) sẽ được kích hoạt lại trạng thái <code>HOAT_DONG</code>.
+                Tài khoản <strong>{customerToToggle.fullName}</strong> (@{customerToToggle.username}) sẽ được kích hoạt lại trạng thái <strong>{vnLabel("HOAT_DONG")}</strong>.
               </span>
             )
           }
@@ -2002,7 +2005,7 @@ export function AdminOperations({
               </div>
               <div className="rounded-lg border border-border bg-muted/20 p-3">
                 <p className="text-xs text-muted-foreground">Giới tính</p>
-                <p className="font-semibold text-foreground">{GENDER_LABELS[customerDetailModal.gender] || customerDetailModal.gender}</p>
+                <p className="font-semibold text-foreground">{GENDER_LABELS[customerDetailModal.gender] || vnLabel(customerDetailModal.gender)}</p>
               </div>
               <div className="rounded-lg border border-border bg-muted/20 p-3">
                 <p className="text-xs text-muted-foreground">Ngày sinh (dd/mm/yyyy)</p>
@@ -2012,7 +2015,7 @@ export function AdminOperations({
                 <p className="text-xs text-muted-foreground">Hạng thẻ & Điểm tích lũy</p>
                 <div className="mt-1 flex items-center gap-2">
                   <Badge tone={MEMBERSHIP_LABELS[customerDetailModal.membership]?.tone || "neutral"}>
-                    {MEMBERSHIP_LABELS[customerDetailModal.membership]?.label || customerDetailModal.membership}
+                    {MEMBERSHIP_LABELS[customerDetailModal.membership]?.label || vnLabel(customerDetailModal.membership)}
                   </Badge>
                   <span className="font-mono font-bold text-accent">{customerDetailModal.points.toLocaleString("vi-VN")} điểm</span>
                 </div>

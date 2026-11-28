@@ -114,6 +114,32 @@ function stageTitleFallback(stage?: string, status?: string): string {
   }
 }
 
+function stageBadgeLabel(stage?: string, status?: string): string {
+  switch (stage) {
+    case "QUEUED":
+      return "Đang xếp hàng";
+    case "VALIDATING":
+      return "Kiểm tra tư thế";
+    case "PREPROCESSING":
+      return "Chuẩn hóa ảnh";
+    case "UPLOADING":
+      return "Tải ảnh lên AI";
+    case "VTON_RENDER":
+      return "Ướm trang phục";
+    case "DOWNLOADING":
+      return "Tải kết quả";
+    case "SAVING":
+      return "Lưu vào tủ đồ";
+    case "COMPLETED":
+      return "Hoàn tất";
+    default:
+      if (status === "PROCESSING" || status === "DANG_RENDER_GPU") return "Đang xử lý";
+      if (status === "COMPLETED" || status === "THANH_CONG") return "Hoàn tất";
+      if (status === "FAILED" || status === "THAT_BAI") return "Thất bại";
+      return "Đang chờ xử lý";
+  }
+}
+
 export default function SessionResultScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { user } = useSession();
@@ -668,7 +694,7 @@ export default function SessionResultScreen() {
 
                 <View style={st.progressMetaRow}>
                   <Text style={st.progressMetaText}>Thời gian xử lý: {elapsedSeconds}s</Text>
-                  <Text style={st.progressMetaCode}>{session.stage || session.status}</Text>
+                  <Text style={st.progressMetaCode}>{stageBadgeLabel(session.stage, session.status)}</Text>
                 </View>
 
                 <View style={st.milestoneList}>

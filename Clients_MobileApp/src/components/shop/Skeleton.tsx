@@ -1,8 +1,11 @@
 import {
   createContext,
   memo,
+  useCallback,
   useContext,
   useEffect,
+  useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -36,16 +39,31 @@ const DEFAULT_CARD_WIDTH = (SCREEN_WIDTH - 48) / 2;
 
 const SKELETON_BASE = "#EAE7E1";
 
-const SkeletonClockContext = createContext<SharedValue<number> | null>(null);
+interface SkeletonClockValue {
+  pulse: SharedValue<number>;
+  retain: () => () => void;
+}
+
+const SkeletonClockContext = createContext<SkeletonClockValue | null>(null);
 
 /**
- * Single shared UI-thread shimmer clock for every SkeletonBox in the app.
- * Automatically pauses when app goes to background or Reduce Motion is enabled.
+ * Demand-driven shared UI-thread shimmer clock: only animates while >=1 SkeletonBox is mounted.
  */
 export function SkeletonClockProvider({ children }: { children: ReactNode }) {
   const pulse = useSharedValue(0.75);
   const reducedMotion = useReducedMotion();
   const [appActive, setAppActive] = useState(AppState.currentState === "active");
+  const countRef = useRef(0);
+  const [hasActive, setHasActive] = useState(false);
+
+  const retain = useCallback(() => {
+    countRef.current += 1;
+    if (countRef.current === 1) setHasActive(true);
+    return () => {
+      countRef.current = Math.max(0, countRef.current - 1);
+      if (countRef.current === 0) setHasActive(false);
+    };
+  }, []);
 
   useEffect(() => {
     const sub = AppState.addEventListener("change", (next) => {
@@ -55,7 +73,7 @@ export function SkeletonClockProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (reducedMotion || !appActive) {
+    if (reducedMotion || !appActive || !hasActive) {
       cancelAnimation(pulse);
       pulse.value = 0.72;
       return;
@@ -74,10 +92,12 @@ export function SkeletonClockProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelAnimation(pulse);
     };
-  }, [reducedMotion, appActive, pulse]);
+  }, [reducedMotion, appActive, hasActive, pulse]);
+
+  const ctxValue = useMemo(() => ({ pulse, retain }), [pulse, retain]);
 
   return (
-    <SkeletonClockContext.Provider value={pulse}>
+    <SkeletonClockContext.Provider value={ctxValue}>
       {children}
     </SkeletonClockContext.Provider>
   );
@@ -100,7 +120,12 @@ export const SkeletonBox = memo(function SkeletonBox({
 }: SkeletonBoxProps) {
   const clock = useContext(SkeletonClockContext);
   const fallback = useSharedValue(0.75);
-  const activeClock = clock ?? fallback;
+  const activeClock = clock?.pulse ?? fallback;
+
+  useEffect(() => {
+    if (staticOnly || !clock) return;
+    return clock.retain();
+  }, [staticOnly, clock]);
 
   const animStyle = useAnimatedStyle(() => ({
     opacity: staticOnly ? 0.72 : interpolate(activeClock.value, [0.45, 0.95], [0.45, 0.95]),
@@ -208,8 +233,20 @@ export const SmartImage = memo(function SmartImage({
           cachePolicy="memory-disk"
           priority={priority}
           accessibilityLabel={accessibilityLabel}
-          onLoad={() => setState({ key: sourceKey, loaded: true, failed: false })}
-          onError={() => setState({ key: sourceKey, loaded: false, failed: true })}
+          onLoad={() =>
+            setState((prev) =>
+              prev.key === sourceKey && prev.loaded && !prev.failed
+                ? prev
+                : { key: sourceKey, loaded: true, failed: false }
+            )
+          }
+          onError={() =>
+            setState((prev) =>
+              prev.key === sourceKey && prev.failed
+                ? prev
+                : { key: sourceKey, loaded: false, failed: true }
+            )
+          }
         />
       )}
     </View>

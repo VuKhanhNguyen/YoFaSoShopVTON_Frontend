@@ -59,7 +59,7 @@ export const ACCOUNTS: Record<
     pass: "TestingPassword123",
     name: "Phan Quốc Bảo",
     code: "NV-04",
-    label: "Nhân viên giao vận nội bộ",
+    label: "Nhân viên giao vận",
     icon: "🛵",
   },
 };

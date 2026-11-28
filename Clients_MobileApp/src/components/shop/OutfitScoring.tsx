@@ -69,6 +69,13 @@ export type OutfitScoringProps = {
   onComboBuy?: (secondVariantId?: string, secondRecommendationId?: string) => void;
 };
 
+const TIER_LABELS_VI: Record<string, string> = {
+  RECOMMENDED: "Nên phối",
+  ACCEPTABLE: "Chấp nhận được",
+  NEEDS_ADJUSTMENT: "Cần điều chỉnh",
+  NOT_RECOMMENDED: "Không nên phối",
+};
+
 function tierVisual(total: number, rawTier?: string) {
   const tier = rawTier || (total >= 85 ? "RECOMMENDED" : total >= 70 ? "ACCEPTABLE" : total >= 50 ? "NEEDS_ADJUSTMENT" : "NOT_RECOMMENDED");
   if (tier === "RECOMMENDED" || total >= 85) {
@@ -231,7 +238,8 @@ export function OutfitScoring({
   const penalty = Number(score?.penalty ?? initialPenalty ?? 0);
 
   const visual = tierVisual(total, (score?.tier ?? initialTier) as string | undefined);
-  const tierLabel = String(score?.tierLabel ?? initialTierLabel ?? visual.tier);
+  const rawTierLabel = String(score?.tierLabel ?? initialTierLabel ?? "").trim();
+  const tierLabel = TIER_LABELS_VI[rawTierLabel] ?? (rawTierLabel || TIER_LABELS_VI[visual.tier] || visual.tier);
   const formula = String(score?.formula ?? `S = 0.4·${proportion} + 0.4·${color} + 0.2·${pattern} - ${penalty}`);
   const stylistComment = stripHexAndLegacyPrefix(
     String(
@@ -260,7 +268,7 @@ export function OutfitScoring({
   const singleRecommendedColors = normalizeSwatches(singleItemPreview?.recommendedColors);
 
   const breakdownNotes = {
-    proportion: String((score?.breakdown as any)?.proportion?.stylistNote || initialProportionNote || (score?.proportionRule ?? initialProportionRule ?? "")),
+    proportion: String((score?.breakdown as any)?.proportion?.stylistNote || initialProportionNote || ""),
     color: stripHexAndLegacyPrefix(rawColorNote),
     pattern: String((score?.breakdown as any)?.pattern?.stylistNote || ""),
   };

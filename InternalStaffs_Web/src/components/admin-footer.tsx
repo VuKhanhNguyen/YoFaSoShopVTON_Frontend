@@ -58,7 +58,7 @@ export function AdminFooter() {
         <div className="flex items-center gap-2 text-center sm:text-left">
           <span className="font-semibold text-foreground">YoFaSo Atelier</span>
           <span aria-hidden>·</span>
-          <span>Hệ thống Quản trị Bán lẻ Thời trang Đa kênh & Thử đồ ảo AI v1.2.0</span>
+          <span>Hệ thống Quản trị Bán lẻ Thời trang Đa kênh & Thử đồ ảo AI</span>
         </div>
         <div className="flex flex-wrap items-center justify-center gap-3">
           <span

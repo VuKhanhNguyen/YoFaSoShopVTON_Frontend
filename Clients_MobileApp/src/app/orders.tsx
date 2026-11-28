@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   FlatList,
   Pressable,
@@ -13,7 +13,7 @@ import { Colors, Fonts, Radii, Shadows, Spacing } from "@/constants/theme";
 import { formatVND } from "@/lib/catalog-data";
 import {
   DonHang,
-  nhanTrangThai,
+  tenTrangThaiDonHang,
   TrangThaiDonHang,
 } from "@/lib/orders-data";
 import { useResource } from "@/hooks/use-resource";
@@ -33,44 +33,58 @@ const TABS: { id: "all" | TrangThaiDonHang; label: string }[] = [
   { id: "DA_HUY", label: "Đã huỷ" },
 ];
 
+const ORDER_DATE_FORMATTER = new Intl.DateTimeFormat("vi-VN", {
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  timeZone: "Asia/Ho_Chi_Minh",
+});
+
 export default function OrdersScreen() {
   const { user } = useSession();
   const [activeTab, setActiveTab] = useState<"all" | TrangThaiDonHang>("all");
 
   const apiResource = useResource<Row[]>(user ? "/orders?page=0&size=50" : null);
+  const { reloadIfStale } = apiResource;
 
   useFocusEffect(
     useCallback(() => {
-      if (user) apiResource.reload();
-    }, [user, apiResource.reload])
+      if (user) reloadIfStale(15000);
+    }, [user, reloadIfStale])
   );
 
-  const orders: DonHang[] =
-    apiResource.data
-      ? apiResource.data.map((r, i) => ({
-          maDonHang: String(r.orderId || `DH${String(i + 1).padStart(8, "0")}`),
-          ngayDat: r.createdAt ? new Date(String(r.createdAt)).getTime() : Date.now(),
-          lines: ((r.items || r.lines || []) as any[]).map((l, j) => ({
-            id: String(l.orderLineId || l.orderItemId || `item-${j}`),
-            maSanPham: String(l.variantId || l.productId || l.maSanPham || "SP00000001"),
-            tenSanPham: String(l.productName || l.tenSanPham || "Sản phẩm YoFaSo"),
-            hinhAnh: l.coverUrl ? publicUrl(String(l.coverUrl)) : (l.imageUrl || l.hinhAnh),
-            donGia: Number(l.unitPrice || l.price || l.donGia || 0),
-            tenMau: String(l.colorName || l.tenMau || "Màu chuẩn"),
-            maMauHex: String(l.colorHex || l.maMauHex || "#1E293B"),
-            size: String(l.size || "M"),
-            soLuong: Number(l.quantity || l.soLuong || 1),
-          })),
-          phuongThuc: (String(r.paymentMethod || "").includes("VIETQR")
-            ? "VIETQR"
-            : "COD") as "COD" | "VIETQR",
-          trangThai: (r.status as TrangThaiDonHang) || "CHO_XAC_NHAN",
-          tongTien: Number(r.total ?? r.totalAmount ?? r.collectAmount ?? 0),
-        }))
-      : [];
+  const orders: DonHang[] = useMemo(
+    () =>
+      apiResource.data
+        ? apiResource.data.map((r, i) => ({
+            maDonHang: String(r.orderId || `DH${String(i + 1).padStart(8, "0")}`),
+            ngayDat: r.createdAt ? new Date(String(r.createdAt)).getTime() : 0,
+            lines: ((r.items || r.lines || []) as any[]).map((l, j) => ({
+              id: String(l.orderLineId || l.orderItemId || `item-${j}`),
+              maSanPham: String(l.variantId || l.productId || l.maSanPham || "SP00000001"),
+              tenSanPham: String(l.productName || l.tenSanPham || "Sản phẩm YoFaSo"),
+              hinhAnh: l.coverUrl ? publicUrl(String(l.coverUrl)) : (l.imageUrl || l.hinhAnh),
+              donGia: Number(l.unitPrice || l.price || l.donGia || 0),
+              tenMau: String(l.colorName || l.tenMau || "Màu chuẩn"),
+              maMauHex: String(l.colorHex || l.maMauHex || "#1E293B"),
+              size: String(l.size || "M"),
+              soLuong: Number(l.quantity || l.soLuong || 1),
+            })),
+            phuongThuc: (String(r.paymentMethod || "").includes("VIETQR")
+              ? "VIETQR"
+              : "COD") as "COD" | "VIETQR",
+            trangThai: (r.status as TrangThaiDonHang) || "CHO_XAC_NHAN",
+            tongTien: Number(r.total ?? r.totalAmount ?? r.collectAmount ?? 0),
+          }))
+        : [],
+    [apiResource.data],
+  );
 
-  const filteredOrders = orders.filter(
-    (o) => activeTab === "all" || o.trangThai === activeTab
+  const filteredOrders = useMemo(
+    () => orders.filter((o) => activeTab === "all" || o.trangThai === activeTab),
+    [orders, activeTab],
   );
 
   const getStatusBadgeStyle = (status: TrangThaiDonHang) => {
@@ -83,6 +97,9 @@ export default function OrdersScreen() {
       case "DA_THANH_TOAN":
         return { bg: Colors.champagneSubtle, text: Colors.champagneDeep, border: Colors.champagne };
       case "DA_HUY":
+      case "TRA_HANG":
+      case "GIAO_HANG_THAT_BAI":
+      case "HOAN_VE_KHO":
         return { bg: "#FEF2F2", text: "#DC2626", border: "#FECACA" };
       case "CHO_XAC_NHAN":
       default:
@@ -90,16 +107,9 @@ export default function OrdersScreen() {
     }
   };
 
-  const renderOrderItem = ({ item }: { item: DonHang }) => {
+  const renderOrderItem = useCallback(({ item }: { item: DonHang }) => {
     const badge = getStatusBadgeStyle(item.trangThai);
-    const dateFormatted = new Date(item.ngayDat).toLocaleDateString("vi-VN", {
-      day: "2-digit",
-      month: "2-digit",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-      timeZone: "Asia/Ho_Chi_Minh",
-    });
+    const dateFormatted = item.ngayDat > 0 ? ORDER_DATE_FORMATTER.format(new Date(item.ngayDat)) : "—";
 
     return (
       <View style={st.orderCard}>
@@ -121,7 +131,7 @@ export default function OrdersScreen() {
             ]}
           >
             <Text style={[st.statusBadgeText, { color: badge.text }]}>
-              {nhanTrangThai[item.trangThai]}
+              {tenTrangThaiDonHang(item.trangThai)}
             </Text>
           </View>
         </View>
@@ -191,7 +201,7 @@ export default function OrdersScreen() {
         </View>
       </View>
     );
-  };
+  }, []);
 
   return (
     <View style={st.container}>

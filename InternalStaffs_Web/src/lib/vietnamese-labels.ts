@@ -53,13 +53,16 @@ export const VIETNAMESE_LABELS: Record<string, string> = {
   CHO_DUYET: "Chờ duyệt",
   DA_HIEN_THI: "Đã hiển thị",
 
-  // Loại khuyến mãi
+  // Loại khuyến mãi & ví voucher
   PHAN_TRAM: "Phần trăm (%)",
   PERCENT: "Phần trăm (%)",
   TIEN_MAT_TRUC_TIEP: "Giảm tiền trực tiếp",
+  SO_TIEN_CO_DINH: "Số tiền cố định",
   FIXED: "Giảm tiền trực tiếp",
   MIEN_PHI_VAN_CHUYEN: "Miễn phí vận chuyển",
   SHIPPING: "Miễn phí vận chuyển",
+  CHUA_DUNG: "Chưa dùng",
+  DA_DUNG: "Đã dùng",
 
   // Hạng thành viên
   DONG: "Đồng",
@@ -67,11 +70,13 @@ export const VIETNAMESE_LABELS: Record<string, string> = {
   VANG: "Vàng",
   KIM_CUONG: "Kim Cương",
   VIP: "VIP",
+  VANG_LAI: "Khách vãng lai",
 
   // Giới tính
   NAM: "Nam",
   NU: "Nữ",
   KHAC: "Khác",
+  UNISEX: "Unisex",
 
   // Ca làm việc POS
   DANG_MO: "Đang mở ca",
@@ -79,12 +84,53 @@ export const VIETNAMESE_LABELS: Record<string, string> = {
   DA_DUYET: "Đã duyệt",
   YEU_CAU_DEM_LAI: "Yêu cầu đếm lại",
 
-  // Trạng thái sản phẩm
+  // Biến động kho (BienDongKho.LoaiBienDong)
+  BAN_TAI_QUAY: "Bán tại quầy",
+  GIU_HANG_ONLINE: "Giữ hàng online",
+  XUAT_KHO_GIAO_HANG: "Xuất kho giao hàng",
+  NHAP_KHO_HANG_HOAN: "Nhập kho hàng hoàn",
+  KIEM_KE_CAN_KHO: "Kiểm kê cân kho",
+  NHAP_KHO_BO_SUNG: "Nhập kho bổ sung",
+  KIEM_KE: "Kiểm kê cân kho",
+  NHAP_HANG: "Nhập kho bổ sung",
+  BAN_HANG: "Bán hàng",
+  XUAT_HUY: "Xuất hủy",
+
+  // Trạng thái tương tác gợi ý phối đồ (GoiYPhoiDo)
+  CHUA_XEM: "Chưa xem",
+  DA_THU_THEM: "Đã thử thêm",
+  DA_THEM_GIO_HANG: "Đã thêm giỏ hàng",
+  DA_MUA: "Đã mua",
+
+  // Xếp hạng điểm thẩm mỹ 40/40/20 (XepHangThamMy)
+  RECOMMENDED: "Nên phối",
+  ACCEPTABLE: "Chấp nhận được",
+  NEEDS_ADJUSTMENT: "Cần điều chỉnh",
+  NOT_RECOMMENDED: "Không nên phối",
+
+  // Phiên thử đồ ảo VTON & Khung hình
+  CHO_XU_LY: "Chờ xử lý",
+  DANG_RENDER_GPU: "Đang tạo ảnh thử đồ",
+  THANH_CONG: "Thành công",
+  THAT_BAI: "Thất bại",
+  COMPLETED: "Hoàn tất",
+  VALIDATING: "Đang kiểm tra tư thế",
+  PREPROCESSING: "Đang chuẩn hóa ảnh",
+  UPLOADING: "Đang tải ảnh lên AI",
+  VTON_RENDER: "Đang ướm trang phục",
+  DOWNLOADING: "Đang tải kết quả",
+  SAVING: "Đang lưu vào tủ đồ",
+  FULL_BODY: "Toàn thân",
+  HALF_BODY: "Nửa thân",
+  THREE_QUARTER: "Ba phần tư thân",
+  KHONG_HOP_LE: "Không hợp lệ",
+
+  // Trạng thái sản phẩm & biến thể
   BAN_NHAP: "Bản nháp",
   DANG_XU_LY_AI: "Đang xử lý AI",
   DANG_KINH_DOANH: "Đang kinh doanh",
   NGUNG_KINH_DOANH: "Ngừng kinh doanh",
-  PENDING_SUBMIT: "Chờ gửi",
+  PENDING_SUBMIT: "Chờ gửi AI",
   QUEUED: "Đang xếp hàng",
   PROCESSING: "Đang xử lý",
   RECONCILING: "Đang đối soát",
@@ -95,12 +141,70 @@ export const VIETNAMESE_LABELS: Record<string, string> = {
   HET_HANG: "Hết hàng",
   NGUNG_BAN: "Ngừng bán",
 
+  // Thuộc tính sản phẩm & phân loại VTON / DeepFashion2
+  OM_SAT: "Ôm sát",
+  SUONG_VUA: "Suông vừa",
+  RONG_OVERSIZE: "Rộng oversize",
+  CAP_CAO: "Cạp cao",
+  CAP_VUA: "Cạp vừa",
+  CAP_TRE: "Cạp trễ",
+  KHONG_AP_DUNG: "Không áp dụng",
+  AO_CROPTOP: "Áo croptop",
+  AO_TIEU_CHUAN: "Áo tiêu chuẩn",
+  AO_DANG_DAI: "Áo dáng dài",
+  NGAN_TREN_GOI: "Ngắn trên gối",
+  LUNG_NGANG_GOI: "Lửng ngang gối",
+  MIDI_QUA_GOI: "Midi qua gối",
+  DAI_CHAM_GOT: "Dài chạm gót",
+  VAI_TRON: "Vải trơn",
+  HOA_VAN_NHO: "Hoa văn nhỏ",
+  HOA_TO_BAN: "Hoa to bản",
+  KE_SOC_TAM: "Kẻ sọc tăm",
+  KE_CARO: "Kẻ ca rô",
+  IN_HINH: "In hình",
+  upper_body: "Áo",
+  lower_body: "Quần / chân váy",
+  dress: "Đầm liền",
+  short_sleeved_shirt: "Áo tay ngắn",
+  long_sleeved_shirt: "Áo tay dài",
+  shirt: "Áo",
+  short_sleeved_outwear: "Áo khoác tay ngắn",
+  long_sleeved_outwear: "Áo khoác tay dài",
+  vest: "Áo không tay",
+  sling: "Áo hai dây",
+  shorts: "Quần ngắn",
+  trousers: "Quần dài",
+  skirt: "Chân váy",
+  short_sleeved_dress: "Đầm tay ngắn",
+  long_sleeved_dress: "Đầm tay dài",
+  vest_dress: "Đầm không tay",
+  sling_dress: "Đầm hai dây",
+
+  // Thông báo, sắc thái đánh giá & kênh hội thoại
+  CANH_BAO_KHO: "Cảnh báo kho",
+  DON_HANG: "Đơn hàng",
+  HE_THONG: "Hệ thống",
+  KHUYEN_MAI: "Khuyến mãi",
+  THU_DO_VTON: "Thử đồ ảo",
+  TICH_CUC: "Tích cực",
+  TRUNG_LAP: "Trung lập",
+  TIEU_CUC: "Tiêu cực",
+  TRO_LY_AI: "Trợ lý AI",
+  CHU_SHOP: "Chủ shop",
+  KHACH_HANG: "Khách hàng",
+  NGOAI_PHAM_VI: "Ngoài phạm vi",
+
   // Vai trò
   ROLE_SHOP_ADMIN: "Chủ shop / Quản trị viên",
   ROLE_STAFF_CASHIER: "Thu ngân bán lẻ POS",
   ROLE_STAFF_WAREHOUSE: "Nhân viên kho",
   ROLE_STAFF_SHIPPER: "Nhân viên giao vận",
   ROLE_CUSTOMER: "Khách hàng",
+  SHOP_ADMIN: "Chủ shop / Quản trị viên",
+  STAFF_CASHIER: "Thu ngân bán lẻ POS",
+  STAFF_WAREHOUSE: "Nhân viên kho",
+  STAFF_SHIPPER: "Nhân viên giao vận",
+  CUSTOMER: "Khách hàng",
 };
 
 /**

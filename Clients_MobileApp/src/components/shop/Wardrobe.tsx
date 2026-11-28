@@ -58,19 +58,27 @@ function scoreTone(score: number) {
   return { text: Colors.statusDanger, bg: Colors.statusDangerSubtle };
 }
 
-export function Wardrobe() {
+export const Wardrobe = memo(function Wardrobe() {
   const { user } = useSession();
   const [page, setPage] = useState(0);
   const state = useResource<TryOnSession[]>(user ? "/try-on/sessions?size=" + PAGE_SIZE + "&page=" + page : null);
-  const { reload } = state;
+  const { reload, reloadIfStale } = state;
   const [focused, setFocused] = useState(false);
   const [foreground, setForeground] = useState(AppState.currentState === "active");
+  const hasPendingRef = useCallback(
+    () => Boolean(state.data?.some((item) => isPending(item.status))),
+    [state.data],
+  );
 
   useFocusEffect(useCallback(() => {
     setFocused(true);
-    reload();
+    if (hasPendingRef()) {
+      reload();
+    } else {
+      reloadIfStale(15000);
+    }
     return () => setFocused(false);
-  }, [reload]));
+  }, [hasPendingRef, reload, reloadIfStale]));
 
   useEffect(() => {
     const listener = AppState.addEventListener("change", next => {
@@ -196,7 +204,7 @@ export function Wardrobe() {
       </ScrollView>
     </View>
   );
-}
+});
 
 const st = StyleSheet.create({
   page: {

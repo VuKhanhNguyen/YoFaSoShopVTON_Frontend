@@ -82,7 +82,7 @@ export function resolveMobileNotificationTarget(
       kind: "route",
       pathname: "/order/[id]",
       params: { id: orderMatch[1] },
-      label: `Xem đơn hàng #${orderMatch[1]}`,
+      label: `Xem đơn  #${orderMatch[1]}`,
     };
   }
 
@@ -277,13 +277,27 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
           api<{ unreadCount: number }>("/notifications/unread-count").catch(() => null),
         ]);
         const mapped = Array.isArray(rows) ? rows.map(mapApiRowToNotification) : [];
-        setNotifications(mapped);
+        setNotifications((prev) => {
+          if (
+            silent &&
+            prev.length === mapped.length &&
+            prev.every(
+              (item, idx) =>
+                item.id === mapped[idx]?.id && item.daDoc === mapped[idx]?.daDoc,
+            )
+          ) {
+            return prev;
+          }
+          return mapped;
+        });
         const computedUnread =
           countRes && typeof countRes.unreadCount === "number"
             ? countRes.unreadCount
             : mapped.filter((n) => !n.daDoc).length;
-        setUnreadCount(computedUnread);
-        syncOsBadge(computedUnread);
+        setUnreadCount((prev) => {
+          if (prev !== computedUnread) syncOsBadge(computedUnread);
+          return computedUnread;
+        });
         setError("");
       } catch (e: any) {
         if (!silent) {

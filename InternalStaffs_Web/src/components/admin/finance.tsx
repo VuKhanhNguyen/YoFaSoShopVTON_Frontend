@@ -158,7 +158,7 @@ export function Finance() {
       pushToast({
         tone: "success",
         title: "Đã tạo tóm tắt vận hành AI",
-        detail: data.cached ? "Dùng bản cache trong 10 phút gần nhất" : `Nguồn: ${data.modelUsed || "AI"}`,
+        detail: data.cached ? "Dùng bản cache trong 10 phút gần nhất" : "",
       });
     } catch (err) {
       pushToast({
@@ -435,7 +435,7 @@ export function Finance() {
   return (
     <>
       <PageHeading
-        eyebrow="Executive Overview · MySQL Realtime Database"
+        eyebrow="Vận hành · Tài chính"
         title="Tổng quan vận hành & Báo cáo tài chính"
         detail="Theo dõi doanh thu đa kênh, đối soát dòng tiền và cơ cấu khách hàng thời gian thực"
       >
@@ -469,11 +469,7 @@ export function Finance() {
             {p.l}
           </Button>
         ))}
-        <span className="ml-auto text-xs text-muted-foreground">
-          {dailyList.length > 0
-            ? "Đồng bộ trực tiếp từ bảng DonHang"
-            : "Đang tải dữ liệu ..."}
-        </span>
+        
       </div>
 
       {/* TÙY CHỈNH KHOẢNG NGÀY (Định dạng dd/mm/yyyy) */}
@@ -554,7 +550,7 @@ export function Finance() {
                 Trợ lý AI Tóm tắt kinh doanh & Cảnh báo tồn kho
               </h2>
               <p className="text-xs text-muted-foreground">
-                Tổng hợp hành động ưu tiên từ số liệu doanh thu MySQL, tồn kho thấp và đầu việc chờ duyệt.
+                Tổng hợp hành động ưu tiên từ số liệu doanh thu, tồn kho thấp và đầu việc chờ duyệt.
               </p>
             </div>
           </div>

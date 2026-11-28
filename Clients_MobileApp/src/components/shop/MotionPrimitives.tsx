@@ -1,6 +1,5 @@
 import { memo, useEffect, useState, type ReactNode } from "react";
 import {
-  AppState,
   Pressable,
   StyleSheet,
   Text,
@@ -13,24 +12,19 @@ import {
 } from "react-native";
 import Animated, {
   Easing,
-  Extrapolation,
+  FadeIn,
   FadeInDown,
   FadeOutDown,
   FadeInUp,
   FadeOutUp,
-  cancelAnimation,
   interpolate,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
   withDelay,
-  withRepeat,
-  withSequence,
   withSpring,
   withTiming,
-  type SharedValue,
 } from "react-native-reanimated";
-import { useIsFocused } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { Colors, Radii, Shadows } from "@/constants/theme";
 
@@ -47,13 +41,14 @@ export interface ScalePressableProps extends Omit<PressableProps, "style"> {
 }
 
 /**
- * Tactile UI-thread spring pressable (no haptics, GPU transform/opacity only).
+ * Tactile UI-thread spring pressable with reduced scroll-responder press delay.
  */
 export const ScalePressable = memo(function ScalePressable({
   style,
   activeScale = 0.965,
   activeOpacity = 0.92,
   disabled,
+  unstable_pressDelay = 35,
   onPressIn,
   onPressOut,
   children,
@@ -82,8 +77,9 @@ export const ScalePressable = memo(function ScalePressable({
     <AnimatedPressable
       {...props}
       disabled={disabled}
+      unstable_pressDelay={unstable_pressDelay}
       onPressIn={(e) => {
-        pressed.set(withTiming(1, { duration: 90, easing: Easing.out(Easing.quad) }));
+        pressed.set(withTiming(1, { duration: 65, easing: Easing.out(Easing.quad) }));
         onPressIn?.(e);
       }}
       onPressOut={(e) => {
@@ -97,41 +93,6 @@ export const ScalePressable = memo(function ScalePressable({
   );
 });
 
-const BounceChar = memo(function BounceChar({
-  char,
-  index,
-  progress,
-  textStyle,
-}: {
-  char: string;
-  index: number;
-  progress: SharedValue<number>;
-  textStyle?: StyleProp<TextStyle>;
-}) {
-  const animStyle = useAnimatedStyle(() => {
-    const t = progress.value - index;
-    const opacity = interpolate(t, [0, 0.45, 1], [0, 1, 1], Extrapolation.CLAMP);
-    const translateY = interpolate(
-      t,
-      [0, 0.55, 0.85, 1.2],
-      [5, -2.5, 0.6, 0],
-      Extrapolation.CLAMP
-    );
-    const scale = interpolate(
-      t,
-      [0, 0.55, 0.9, 1.2],
-      [0.82, 1.1, 0.98, 1],
-      Extrapolation.CLAMP
-    );
-    return {
-      opacity,
-      transform: [{ translateY }, { scale }],
-    };
-  });
-
-  return <Animated.Text style={[st.badgeText, textStyle, animStyle]}>{char}</Animated.Text>;
-});
-
 export interface BounceTypingBadgeProps {
   text: string;
   containerStyle?: StyleProp<ViewStyle>;
@@ -140,105 +101,26 @@ export interface BounceTypingBadgeProps {
 }
 
 /**
- * Zero-reflow UI-thread bounce typing pill.
- * Uses a single SharedValue across all characters and pauses when unfocused/backgrounded.
+ * Lightweight single-node editorial slogan pill (replaces 27-worklet infinite loop).
  */
 export const BounceTypingBadge = memo(function BounceTypingBadge({
   text,
   containerStyle,
   textStyle,
-  holdMs = 4200,
 }: BounceTypingBadgeProps) {
-  const isFocused = useIsFocused();
   const reducedMotion = useReducedMotion();
-  const [appActive, setAppActive] = useState(AppState.currentState === "active");
-
-  const chars = Array.from(text);
-  const totalSteps = chars.length + 2;
-  const progress = useSharedValue(totalSteps);
-  const groupOpacity = useSharedValue(1);
-
-  useEffect(() => {
-    const sub = AppState.addEventListener("change", (next) => {
-      setAppActive(next === "active");
-    });
-    return () => sub.remove();
-  }, []);
-
-  useEffect(() => {
-    if (reducedMotion || !isFocused || !appActive || chars.length === 0) {
-      cancelAnimation(progress);
-      cancelAnimation(groupOpacity);
-      progress.value = totalSteps;
-      groupOpacity.value = 1;
-      return;
-    }
-
-    const typeDuration = Math.min(1800, Math.max(900, chars.length * 46));
-    const fadeOutDuration = 240;
-
-    progress.value = 0;
-    groupOpacity.value = 1;
-
-    progress.value = withRepeat(
-      withSequence(
-        withTiming(totalSteps, { duration: typeDuration, easing: Easing.linear }),
-        withDelay(holdMs + fadeOutDuration, withTiming(0, { duration: 0 }))
-      ),
-      -1,
-      false
-    );
-
-    groupOpacity.value = withRepeat(
-      withSequence(
-        withDelay(
-          typeDuration + holdMs,
-          withTiming(0, { duration: fadeOutDuration, easing: Easing.out(Easing.quad) })
-        ),
-        withTiming(1, { duration: 0 })
-      ),
-      -1,
-      false
-    );
-
-    return () => {
-      cancelAnimation(progress);
-      cancelAnimation(groupOpacity);
-    };
-  }, [isFocused, appActive, reducedMotion, chars.length, totalSteps, holdMs, progress, groupOpacity]);
-
-  const groupStyle = useAnimatedStyle(() => ({
-    opacity: groupOpacity.value,
-  }));
-
-  if (reducedMotion) {
-    return (
-      <View style={[st.badgePill, containerStyle]}>
-        <Text style={[st.badgeText, textStyle]} numberOfLines={1}>
-          {text}
-        </Text>
-      </View>
-    );
-  }
 
   return (
-    <View style={[st.badgePill, containerStyle]} accessible accessibilityLabel={text}>
-      {/* Invisible ghost text locks exact pill width/height so Yoga never reflows */}
-      <Text style={[st.badgeText, textStyle, st.ghostText]} numberOfLines={1} aria-hidden>
+    <Animated.View
+      entering={reducedMotion ? undefined : FadeIn.duration(220)}
+      style={[st.badgePill, containerStyle]}
+      accessible
+      accessibilityLabel={text}
+    >
+      <Text style={[st.badgeText, textStyle]} numberOfLines={1}>
         {text}
       </Text>
-      <Animated.View style={[st.charsOverlay, groupStyle]} pointerEvents="none">
-        {chars.map((char, idx) => (
-          <BounceChar
-            key={`${idx}-${char}`}
-            char={char}
-            index={idx}
-            progress={progress}
-            textStyle={textStyle}
-          />
-        ))}
-      </Animated.View>
-    </View>
+    </Animated.View>
   );
 });
 

@@ -1,6 +1,7 @@
 "use client";
 import { useRef, useState } from "react";
 import { ApiError } from "@/lib/api";
+import { vnLabel } from "@/lib/vietnamese-labels";
 import { PasswordInput, PasswordMeter } from "./PasswordInput";
 import {
   choices,
@@ -222,7 +223,7 @@ export function ContractForm({
             <option value="">Chọn {label.toLowerCase()}</option>
             {(
               list ||
-              enums!.map((v) => ({ value: v, label: v.replaceAll("_", " ") }))
+              enums!.map((v) => ({ value: v, label: vnLabel(v) }))
             ).map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}

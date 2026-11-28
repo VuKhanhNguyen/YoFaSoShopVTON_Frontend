@@ -3,6 +3,7 @@ import { useEffect, useRef, useId, useSyncExternalStore, type ReactNode } from "
 import { createPortal } from "react-dom";
 import { labels } from "@/lib/validation";
 import { money, type Row } from "@/lib/models";
+import { VIETNAMESE_LABELS, vnLabel } from "@/lib/vietnamese-labels";
 export function State({
   loading,
   error,
@@ -126,6 +127,12 @@ const extra: Record<string, string> = {
   kind: "Loại tác vụ",
   simulated: "Mô phỏng",
   error: "Thông báo lỗi",
+  paymentMethod: "Phương thức thanh toán",
+  tier: "Hạng",
+  gender: "Giới tính",
+  frame: "Khung hình",
+  stage: "Tiến độ xử lý",
+  sentiment: "Sắc thái",
 };
 export const fieldLabel = (key: string) => labels[key] || extra[key] || key;
 function value(key: string, v: unknown): ReactNode {
@@ -135,8 +142,10 @@ function value(key: string, v: unknown): ReactNode {
     return Array.isArray(v) ? `${v.length} mục` : "Chi tiết";
   if (/price|amount|total|cash|sales|fee|discount/i.test(key))
     return <span className="mono">{money(v)}</span>;
-  if (key === "status" || key === "paymentStatus")
-    return <span className="badge">{String(v).replaceAll("_", " ")}</span>;
+  if (key === "status" || key === "paymentStatus" || key === "stage" || key === "sentiment" || key === "tier")
+    return <span className="badge">{vnLabel(String(v))}</span>;
+  if (typeof v === "string" && v in VIETNAMESE_LABELS)
+    return vnLabel(v);
   return String(v);
 }
 export function Details({ row, omit = [] }: { row: Row; omit?: string[] }) {

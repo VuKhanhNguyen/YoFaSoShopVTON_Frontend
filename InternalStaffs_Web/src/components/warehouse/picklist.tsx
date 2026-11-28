@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { buildPickList, countItems, type WhOrder, type WhStatus } from "@/lib/warehouse";
 import { exportPickListPdf } from "@/lib/receipt-pdf";
 import { pushToast } from "@/lib/feedback";
+import { vnLabel } from "@/lib/vietnamese-labels";
 
 const STATUS_LABEL: Record<WhStatus, { label: string; cls: string }> = {
   CHO_XAC_NHAN: { label: "Chờ nhặt hàng", cls: "bg-warning-subtle text-warning" },
@@ -95,7 +96,7 @@ export function PickListBoard({
           </thead>
           <tbody>
             {orders.map((o) => {
-              const st = STATUS_LABEL[o.status];
+              const st = STATUS_LABEL[o.status] ?? { label: vnLabel(o.status), cls: "bg-muted text-muted-foreground" };
               const isCancelled = o.status === "DA_HUY";
               return (
                 <tr key={o.id} className={`border-b border-border last:border-b-0 ${isCancelled ? "opacity-50" : ""}`}>
@@ -148,7 +149,7 @@ export function PickListBoard({
               }}
             >
               <FileText className="h-5 w-5" />
-              SINH PHIẾU NHẶT HÀNG TỔNG HỢP (PICK LIST)
+              SINH PHIẾU NHẶT HÀNG TỔNG HỢP
             </Button>
           </div>
         </div>

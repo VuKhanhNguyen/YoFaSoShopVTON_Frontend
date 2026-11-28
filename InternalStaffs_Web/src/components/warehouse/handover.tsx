@@ -6,6 +6,7 @@ import { vnd } from "@/lib/pos";
 import { api } from "@/lib/api";
 import { useResource } from "@/hooks/use-resource";
 import { pushToast } from "@/lib/feedback";
+import { vnLabel } from "@/lib/vietnamese-labels";
 import { PrintStockSlip } from "./print-slip";
 
 interface ShipperItem {
@@ -108,7 +109,7 @@ function Handover({
             matched = [inReady];
           } else {
             setError(
-              `Đơn hàng #${remoteOrder.id} hiện ở trạng thái "${remoteOrder.status}", không phải trạng thái sẵn sàng bàn giao cho Shipper.`
+              `Đơn hàng #${remoteOrder.id} hiện ở trạng thái "${vnLabel(remoteOrder.status)}", không phải trạng thái sẵn sàng bàn giao cho Shipper.`
             );
             setCode("");
             scanRef.current?.focus();
@@ -188,7 +189,7 @@ function Handover({
                 className={`rounded-lg border-2 px-4 py-3 text-left transition-colors ${shipper === s.id ? "border-primary bg-accent-subtle" : "border-border bg-surface hover:border-accent"}`}
               >
                 <p className="text-sm font-bold">{s.name}</p>
-                <p className="font-mono text-[11px] text-muted-foreground">MaNguoiGiaoHang: {s.id} · Tuyến: {s.route}</p>
+                <p className="font-mono text-[11px] text-muted-foreground">Mã giao vận: {s.id} · Tuyến: {s.route}</p>
               </button>
             ))}
           </div>
@@ -369,7 +370,7 @@ function ReturnIntake({
       await api(`/staff/orders/${found}/receive-return?restock=${restock}`, "POST");
       setDecision(
         restock
-          ? `Đã ghi sổ BienDongKho loại NHAP_KHO_HANG_HOAN và phục hồi tồn khả dụng thành công!`
+          ? `Đã ghi sổ biến động kho (${vnLabel("NHAP_KHO_HANG_HOAN")}) và phục hồi tồn khả dụng thành công!`
           : `Đã chuyển kiện sang kho hàng lỗi / chờ thanh lý thành công!`,
       );
       pushToast({
@@ -433,7 +434,7 @@ function ReturnIntake({
             Đơn gốc <span className="font-mono">#{found}</span> — Người nhận: {orderDetail.receiver}
           </h3>
           <p className="mt-1 rounded-md bg-warning-subtle px-3 py-2 text-sm font-medium text-warning">
-            Trạng thái hiện tại: {orderDetail.status} · Ghi chú: “{orderDetail.cancelReason || "Shipper trả hàng hoàn về kho"}”
+            Trạng thái hiện tại: {vnLabel(orderDetail.status)} · Ghi chú: “{orderDetail.cancelReason || "Shipper trả hàng hoàn về kho"}”
           </p>
           {orderDetail.lines && orderDetail.lines.length > 0 && (
             <p className="mt-2 text-xs text-muted-foreground">

@@ -129,6 +129,7 @@ export default function OrderDetailScreen() {
 
   const o = state.data;
   const isCancelled = o?.status === "DA_HUY";
+  const isReturned = o?.status === "TRA_HANG" || o?.status === "HOAN_VE_KHO";
 
   const getStepIndex = (status?: string) => {
     switch (status) {
@@ -290,6 +291,8 @@ export default function OrderDetailScreen() {
           <Text style={st.cardTitle}>Hành trình đơn hàng</Text>
           {isCancelled ? (
             <Notice error>Đơn hàng này đã được hủy.</Notice>
+          ) : isReturned ? (
+            <Notice error>Đơn hàng này đã được trả hàng / hoàn về kho.</Notice>
           ) : (
             <View style={st.timelineList}>
               {ORDER_STEPS.map((step, idx) => {
@@ -340,7 +343,6 @@ export default function OrderDetailScreen() {
                       {step.sub && isCurrent && (
                         <Text style={st.timelineStepSub}>{step.sub}</Text>
                       )}
-                      <Text style={st.timelineStepCode}>{step.code}</Text>
                     </View>
                   </View>
                 );
@@ -485,12 +487,12 @@ export default function OrderDetailScreen() {
               {Number(o?.shippingFee || 0) > 0 ? formatVND(Number(o?.shippingFee)) : "Miễn phí"}
             </Text>
           </View>
-          <View style={st.calcRow}>
+         <View style={st.calcRow}>
             <Text style={st.calcLabel}>Hình thức thanh toán</Text>
             <Text style={st.calcVal}>
               {String(o?.paymentMethod || "").includes("VIETQR")
                 ? "Chuyển khoản"
-                : "COD (Thanh toán khi nhận hàng)"}
+                : "Khi nhận hàng (COD)"}
             </Text>
           </View>
           <View style={st.calcRow}>
@@ -921,12 +923,6 @@ const st = StyleSheet.create({
     fontSize: 11.5,
     fontFamily: "Jakarta",
     color: Colors.champagneDeep,
-    marginTop: 2,
-  },
-  timelineStepCode: {
-    fontSize: 10,
-    fontFamily: "Mono",
-    color: Colors.textMuted,
     marginTop: 2,
   },
   simulateBtn: {

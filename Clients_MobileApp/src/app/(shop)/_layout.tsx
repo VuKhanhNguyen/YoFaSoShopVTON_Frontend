@@ -1,8 +1,8 @@
-import { memo, useEffect, useRef, useState, type RefObject } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import { Platform, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
 import { Tabs } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import { BlurTargetView, BlurView } from "expo-blur";
+import { BlurView } from "expo-blur";
 import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Animated, {
@@ -46,106 +46,115 @@ const SHOP_TABS = [
 
 type ShopTabName = (typeof SHOP_TABS)[number]["name"];
 
-interface TabNavSnapshot {
-  activeName: ShopTabName;
-  navigate: (name: ShopTabName, isFocused: boolean) => void;
-}
-
 /**
- * Syncs Tabs navigation state out to the sibling FloatingGlassDock
- * so Android BlurView stays outside BlurTargetView (preventing recursive blur errors).
+ * Syncs Tabs route changes to FloatingGlassDock via refs without double-rendering ShopTabsLayout.
  */
 function TabBarBridge({
   state,
   navigation,
-  onSync,
+  navRef,
+  routesRef,
+  onActiveChange,
 }: {
   state: any;
   navigation: any;
-  onSync: (snapshot: TabNavSnapshot) => void;
+  navRef: MutableRefObject<any>;
+  routesRef: MutableRefObject<any[]>;
+  onActiveChange: (name: ShopTabName) => void;
 }) {
-  const navRef = useRef(navigation);
-  const routesRef = useRef(state.routes);
-
-  useEffect(() => {
-    navRef.current = navigation;
-    routesRef.current = state.routes;
-  }, [navigation, state.routes]);
-
   const currentRoute = state.routes[state.index]?.name as ShopTabName | undefined;
-  const activeName: ShopTabName = SHOP_TABS.some((t) => t.name === currentRoute)
+  const resolvedActive: ShopTabName = SHOP_TABS.some((t) => t.name === currentRoute)
     ? (currentRoute as ShopTabName)
     : "explore";
 
   useEffect(() => {
-    onSync({
-      activeName,
-      navigate: (name, isFocused) => {
-        const target = routesRef.current.find((r: any) => r.name === name);
-        const event = navRef.current.emit({
-          type: "tabPress",
-          target: target?.key,
-          canPreventDefault: true,
-        });
-        if (!isFocused && !event.defaultPrevented) {
-          navRef.current.navigate(name);
-        }
-      },
-    });
-  }, [activeName, onSync]);
+    navRef.current = navigation;
+    routesRef.current = state.routes;
+  }, [navigation, state.routes, navRef, routesRef]);
+
+  useEffect(() => {
+    onActiveChange(resolvedActive);
+  }, [resolvedActive, onActiveChange]);
 
   return null;
 }
 
 export default function ShopTabsLayout() {
-  const blurTargetRef = useRef<View | null>(null);
-  const [navState, setNavState] = useState<TabNavSnapshot>({
-    activeName: "explore",
-    navigate: () => {},
-  });
+  const navRef = useRef<any>(null);
+  const routesRef = useRef<any[]>([]);
+  const [activeName, setActiveName] = useState<ShopTabName>("explore");
+  const activeNameRef = useRef<ShopTabName>("explore");
+
+  const syncActiveName = useCallback((next: ShopTabName) => {
+    activeNameRef.current = next;
+    setActiveName((prev) => (prev === next ? prev : next));
+  }, []);
+
+  const handleSelectTab = useCallback((name: ShopTabName) => {
+    const nav = navRef.current;
+    if (!nav) return;
+    const isFocused = activeNameRef.current === name;
+    const target = routesRef.current.find((r: any) => r.name === name);
+    const event = nav.emit({
+      type: "tabPress",
+      target: target?.key,
+      canPreventDefault: true,
+    });
+    if (!isFocused && !event.defaultPrevented) {
+      // Optimistic dockbar highlight so pill springs at 0ms before screen mount finishes
+      activeNameRef.current = name;
+      setActiveName(name);
+      nav.navigate(name);
+    }
+  }, []);
+
+  const renderTabBar = useCallback(
+    (props: any) => (
+      <TabBarBridge
+        state={props.state}
+        navigation={props.navigation}
+        navRef={navRef}
+        routesRef={routesRef}
+        onActiveChange={syncActiveName}
+      />
+    ),
+    [syncActiveName]
+  );
 
   return (
     <View style={st.root}>
-      <BlurTargetView ref={blurTargetRef} style={st.root}>
-        <Tabs
-          initialRouteName="explore"
-          tabBar={(props) => (
-            <TabBarBridge
-              state={props.state}
-              navigation={props.navigation}
-              onSync={setNavState}
-            />
-          )}
-          screenOptions={{
-            headerShown: false,
-            animation: "shift",
-            lazy: true,
+      <Tabs
+        initialRouteName="explore"
+        tabBar={renderTabBar}
+        screenOptions={{
+          headerShown: false,
+          // shortcut: skip shift slide on Android, re-enable only if tabs are lightweight native views
+          animation: Platform.OS === "android" ? "none" : "fade",
+          lazy: true,
+        }}
+      >
+        {/* Hidden index redirect route */}
+        <Tabs.Screen
+          name="index"
+          options={{
+            href: null,
           }}
-        >
-          {/* Hidden index redirect route */}
+        />
+
+        {SHOP_TABS.map((tab) => (
           <Tabs.Screen
-            name="index"
+            key={tab.name}
+            name={tab.name}
             options={{
-              href: null,
+              title: tab.title,
             }}
           />
-
-          {SHOP_TABS.map((tab) => (
-            <Tabs.Screen
-              key={tab.name}
-              name={tab.name}
-              options={{
-                title: tab.title,
-              }}
-            />
-          ))}
-        </Tabs>
-      </BlurTargetView>
+        ))}
+      </Tabs>
 
       <FloatingGlassDock
-        activeName={navState.activeName}
-        onSelect={navState.navigate}
-        blurTarget={blurTargetRef}
+        activeName={activeName}
+        onSelect={handleSelectTab}
       />
       <FloatingChatBubble />
     </View>
@@ -155,11 +164,9 @@ export default function ShopTabsLayout() {
 const FloatingGlassDock = memo(function FloatingGlassDock({
   activeName,
   onSelect,
-  blurTarget,
 }: {
   activeName: ShopTabName;
-  onSelect: (name: ShopTabName, isFocused: boolean) => void;
-  blurTarget: RefObject<View | null>;
+  onSelect: (name: ShopTabName) => void;
 }) {
   const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();
@@ -206,7 +213,7 @@ const FloatingGlassDock = memo(function FloatingGlassDock({
     >
       <View style={st.dockShadowShell}>
         <View style={st.dockGlassClip} onLayout={handleRowLayout}>
-          {/* Milky White Frosted Glass Backdrop (never clear transparent glass) */}
+          {/* Milky White Frosted Glass Backdrop (skip expensive per-frame Android RenderNode blur) */}
           {useIosLiquidGlass ? (
             <>
               <GlassView
@@ -227,17 +234,7 @@ const FloatingGlassDock = memo(function FloatingGlassDock({
               <View pointerEvents="none" style={st.milkyOverlayIosBlur} />
             </>
           ) : Platform.OS === "android" ? (
-            <>
-              <BlurView
-                blurTarget={blurTarget}
-                blurMethod="dimezisBlurViewSdk31Plus"
-                tint="light"
-                intensity={28}
-                blurReductionFactor={5}
-                style={StyleSheet.absoluteFill}
-              />
-              <View pointerEvents="none" style={st.milkyOverlayAndroid} />
-            </>
+            <View pointerEvents="none" style={st.milkyOverlayAndroid} />
           ) : (
             <View pointerEvents="none" style={st.milkyOverlayWeb} />
           )}
@@ -267,10 +264,11 @@ const FloatingGlassDock = memo(function FloatingGlassDock({
               return (
                 <DockTabButton
                   key={tab.name}
+                  name={tab.name}
                   title={tab.title}
                   iconName={focused ? tab.activeIcon : tab.icon}
                   focused={focused}
-                  onPress={() => onSelect(tab.name, focused)}
+                  onSelect={onSelect}
                 />
               );
             })}
@@ -282,15 +280,17 @@ const FloatingGlassDock = memo(function FloatingGlassDock({
 });
 
 const DockTabButton = memo(function DockTabButton({
+  name,
   title,
   iconName,
   focused,
-  onPress,
+  onSelect,
 }: {
+  name: ShopTabName;
   title: string;
   iconName: keyof typeof Ionicons.glyphMap;
   focused: boolean;
-  onPress: () => void;
+  onSelect: (name: ShopTabName) => void;
 }) {
   const reducedMotion = useReducedMotion();
   const iconScale = useSharedValue(1);
@@ -307,16 +307,16 @@ const DockTabButton = memo(function DockTabButton({
 
     if (focused) {
       iconScale.value = withSequence(
-        withTiming(0.88, { duration: 75 }),
-        withSpring(1.08, { damping: 12, stiffness: 320 }),
+        withTiming(0.88, { duration: 60 }),
+        withSpring(1.06, { damping: 14, stiffness: 340 }),
         withSpring(1, SPRING_SNAPPY)
       );
       iconLift.value = withSpring(-1.5, SPRING_SNAPPY);
       dotScale.value = withSpring(1, { damping: 14, stiffness: 300 });
     } else {
-      iconScale.value = withTiming(1, { duration: 140 });
-      iconLift.value = withTiming(0, { duration: 140 });
-      dotScale.value = withTiming(0, { duration: 120 });
+      iconScale.value = withTiming(1, { duration: 120 });
+      iconLift.value = withTiming(0, { duration: 120 });
+      dotScale.value = withTiming(0, { duration: 100 });
     }
   }, [focused, reducedMotion, iconScale, iconLift, dotScale]);
 
@@ -329,12 +329,17 @@ const DockTabButton = memo(function DockTabButton({
     transform: [{ scale: dotScale.value }],
   }));
 
+  const handlePress = useCallback(() => {
+    onSelect(name);
+  }, [name, onSelect]);
+
   return (
     <Pressable
       accessibilityRole="tab"
       accessibilityLabel={title}
       accessibilityState={{ selected: focused }}
-      onPress={onPress}
+      unstable_pressDelay={0}
+      onPress={handlePress}
       style={st.tabItem}
     >
       <Animated.View style={[st.iconWrapper, iconAnimStyle]}>
@@ -406,7 +411,7 @@ const st = StyleSheet.create({
     right: 0,
     bottom: 0,
     left: 0,
-    backgroundColor: "rgba(255, 255, 255, 0.80)",
+    backgroundColor: "rgba(255, 255, 255, 0.94)",
   },
   milkyOverlayWeb: {
     position: "absolute",

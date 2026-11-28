@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { api, catalogImage } from "@/lib/api";
 import { pushToast } from "@/lib/feedback";
 import { vnd } from "@/lib/pos";
+import { vnLabel } from "@/lib/vietnamese-labels";
 import { Badge, Metric, PageHeading } from "./shared";
 
 interface FunnelStep {
@@ -36,6 +37,8 @@ interface AbBucket {
 }
 
 interface TopCombo {
+  mainProductId?: string;
+  recProductId?: string;
   mainVariantId: string;
   recVariantId: string;
   mainProductName: string;
@@ -123,10 +126,10 @@ export function Analytics() {
   const toPct = (n: number) => (distTotal > 0 ? Math.round((n / distTotal) * 1000) / 10 : 0);
 
   const distribution = [
-    { name: "RECOMMENDED · 85–100", count: Number(distRaw?.recommended || 0), value: toPct(Number(distRaw?.recommended || 0)), color: "var(--success)" },
-    { name: "ACCEPTABLE · 70–84", count: Number(distRaw?.acceptable || 0), value: toPct(Number(distRaw?.acceptable || 0)), color: "var(--primary)" },
-    { name: "NEEDS_ADJUSTMENT · 50–69", count: Number(distRaw?.needsAdjustment || 0), value: toPct(Number(distRaw?.needsAdjustment || 0)), color: "var(--accent)" },
-    { name: "NOT_RECOMMENDED · <50", count: Number(distRaw?.notRecommended || 0), value: toPct(Number(distRaw?.notRecommended || 0)), color: "var(--destructive)" },
+    { name: `${vnLabel("RECOMMENDED")} · 85–100`, count: Number(distRaw?.recommended || 0), value: toPct(Number(distRaw?.recommended || 0)), color: "var(--success)" },
+    { name: `${vnLabel("ACCEPTABLE")} · 70–84`, count: Number(distRaw?.acceptable || 0), value: toPct(Number(distRaw?.acceptable || 0)), color: "var(--primary)" },
+    { name: `${vnLabel("NEEDS_ADJUSTMENT")} · 50–69`, count: Number(distRaw?.needsAdjustment || 0), value: toPct(Number(distRaw?.needsAdjustment || 0)), color: "var(--accent)" },
+    { name: `${vnLabel("NOT_RECOMMENDED")} · <50`, count: Number(distRaw?.notRecommended || 0), value: toPct(Number(distRaw?.notRecommended || 0)), color: "var(--destructive)" },
   ];
 
   const interactions = report?.interactions || {
@@ -154,9 +157,9 @@ export function Analytics() {
   return (
     <>
       <PageHeading
-        eyebrow="AI impact · VTON & Stylist · MySQL Realtime"
+        eyebrow="Tác động của AI · VTON & AI Stylist"
         title="Báo cáo tác động kinh doanh của AI"
-        detail={`${(report?.totalSessions || 0).toLocaleString("vi-VN")} phiên thử đồ trong ${days} ngày qua · Đồng bộ trực tiếp từ PhienThuDoAo, GoiYPhoiDo và DonHang`}
+        detail={`${(report?.totalSessions || 0).toLocaleString("vi-VN")} phiên thử đồ trong ${days} ngày qua`}
       >
         <div className="flex flex-wrap items-center gap-2">
           {([7, 30, 90] as const).map((d) => (
@@ -183,7 +186,7 @@ export function Analytics() {
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Metric
-          label="Chuyển đổi phiên VTON → đơn"
+          label="Chuyển đổi phiên VTON → Đơn"
           value={`${vtonConvRate}%`}
           note={`${vtonOrders} đơn gắn VTON / ${completedSessions} phiên thành công`}
           positive={vtonConvRate > 0}
@@ -197,7 +200,7 @@ export function Analytics() {
         <Metric
           label="Doanh thu bán kèm AI Stylist"
           value={vnd(Number(report?.crossSell?.revenue || 0))}
-          note={`${report?.crossSell?.purchasedSuggestions || 0} gợi ý đã chuyển thành DA_MUA`}
+          note={`${report?.crossSell?.purchasedSuggestions || 0} gợi ý đã chuyển thành ${vnLabel("DA_MUA")}`}
           positive={Number(report?.crossSell?.revenue || 0) > 0}
         />
         <Metric
@@ -226,7 +229,7 @@ export function Analytics() {
                 {Number(interactions[item.k] || 0).toLocaleString("vi-VN")}
               </p>
             </div>
-            <Badge tone={item.tone}>{item.k}</Badge>
+            <Badge tone={item.tone}>{vnLabel(item.k)}</Badge>
           </div>
         ))}
       </div>
@@ -340,7 +343,7 @@ export function Analytics() {
               </thead>
               <tbody>
                 {(report?.topCombos || []).map((c, i) => (
-                  <tr key={`${c.mainVariantId}-${c.recVariantId}`}>
+                  <tr key={`${c.mainProductId || c.mainVariantId}-${c.recProductId || c.recVariantId}`}>
                     <td>
                       <div className="flex items-center gap-3">
                         <span className="font-mono text-xs text-muted-foreground">0{i + 1}</span>

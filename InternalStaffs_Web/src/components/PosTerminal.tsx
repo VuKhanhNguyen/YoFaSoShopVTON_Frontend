@@ -1148,7 +1148,7 @@ export function PosTerminal() {
               <span className="flex items-center gap-1.5">
                 <b>{customer.name}</b> · {customer.phone} ·{" "}
                 <span className="font-bold text-accent-hover">
-                  {({ DONG: "Đồng", BAC: "Bạc", VANG: "Vàng", KIM_CUONG: "Kim Cương" })[customer.tier] || customer.tier}
+                  {vnLabel(customer.tier)}
                 </span>{" "}
                 ({customer.points} điểm)
               </span>

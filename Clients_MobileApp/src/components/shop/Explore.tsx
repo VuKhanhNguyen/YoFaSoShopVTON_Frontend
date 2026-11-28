@@ -96,14 +96,14 @@ export const Explore = memo(function Explore() {
     fetchExploreData();
   };
 
-  const handleOpenProduct = (item: UnifiedProduct) => {
+  const handleOpenProduct = useCallback((item: UnifiedProduct) => {
     router.push({
       pathname: "/product/[id]",
       params: { id: item.id },
     });
-  };
+  }, []);
 
-  const handleTryOnProduct = (item: UnifiedProduct) => {
+  const handleTryOnProduct = useCallback((item: UnifiedProduct) => {
     router.push({
       pathname: "/try-on",
       params: {
@@ -112,7 +112,7 @@ export const Explore = memo(function Explore() {
         gender: item.gender,
       },
     });
-  };
+  }, []);
 
   const handleNavigateToCatalog = (opts?: {
     gender?: string;
@@ -519,8 +519,8 @@ export const Explore = memo(function Explore() {
                   key={item.id}
                   item={item}
                   index={idx}
-                  onOpen={() => handleOpenProduct(item)}
-                  onTry={() => handleTryOnProduct(item)}
+                  onOpenItem={handleOpenProduct}
+                  onTryItem={handleTryOnProduct}
                 />
               ))}
             </View>
@@ -555,8 +555,8 @@ export const Explore = memo(function Explore() {
                     key={item.id}
                     item={item}
                     index={idx}
-                    onOpen={() => handleOpenProduct(item)}
-                    onTry={() => handleTryOnProduct(item)}
+                    onOpenItem={handleOpenProduct}
+                    onTryItem={handleTryOnProduct}
                   />
                 )
               )}

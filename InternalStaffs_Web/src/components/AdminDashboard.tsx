@@ -39,7 +39,7 @@ type Tab = "finance" | "analytics" | "studio" | "operations" | "livechat" | "gov
 const TABS = [
   { key: "finance", label: "Tổng quan & Tài chính", icon: BarChart3 },
   { key: "analytics", label: "Phân tích VTON & AI", icon: ChartNoAxesCombined },
-  { key: "studio", label: "Quản lý sản phẩm + AI Studio", icon: ScanLine },
+  { key: "studio", label: "Quản lý sản phẩm", icon: ScanLine },
   { key: "operations", label: "Vận hành & Khách hàng", icon: ShoppingBag },
   { key: "livechat", label: "Live Chat CSKH", icon: MessageCircle },
   { key: "governance", label: "Phê duyệt & Phân quyền", icon: ShieldCheck },
@@ -230,7 +230,7 @@ export function AdminDashboard({ initialTab = "finance" }: { initialTab?: Tab })
           <div className="mx-auto w-full max-w-[1440px]">
             <div className="mb-5 flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3 text-[11px] text-muted-foreground">
               <span>Chủ shop / {TABS.find((t) => t.key === tab)?.label}</span>
-              <span className="rounded-full bg-accent-subtle px-3 py-1 text-accent-hover">DỮ LIỆU ĐA KÊNH</span>
+              <span className="rounded-full bg-accent-subtle px-3 py-1 text-accent-hover">Your Fashion, Your Own Soul</span>
             </div>
 
             <div hidden={tab !== "finance"}>

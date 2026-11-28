@@ -755,7 +755,7 @@ export default function ProductDetailScreen() {
                         />
                       ))}
                     </View>
-                    <Text style={st.verifiedBuyerSub}>100% Verified Buyer</Text>
+                    <Text style={st.verifiedBuyerSub}>100% Verified</Text>
                   </View>
 
                   <View style={st.ratingDivider} />
@@ -771,7 +771,7 @@ export default function ProductDetailScreen() {
                     </View>
                     <View style={st.highlightRow}>
                       <Ionicons name="sparkles" size={14} color={Colors.champagneDeep} />
-                      <Text style={st.highlightText}>Form dáng đúng chuẩn AI VTON</Text>
+                      <Text style={st.highlightText}>Form dáng đúng chuẩn VTON</Text>
                     </View>
                   </View>
                 </View>

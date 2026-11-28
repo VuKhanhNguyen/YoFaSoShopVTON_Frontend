@@ -1,7 +1,9 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
+  useMemo,
   useState,
   type ReactNode,
 } from "react";
@@ -33,10 +35,10 @@ const Context = createContext<{
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [user, setUserState] = useState<User | null>(null);
   const [ready, setReady] = useState(false);
-  const setUser = (u: User | null) => {
+  const setUser = useCallback((u: User | null) => {
     setUserState(u);
     if (u) updateSessionUser(u);
-  };
+  }, []);
   useEffect(() => {
     let active = true;
     setExpiryHandler(() => {
@@ -69,7 +71,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (Platform.OS === "web") {
       visibility();
       document.addEventListener("visibilitychange", visibility);
-      ["pointerdown", "keydown", "wheel", "touchmove"].forEach((e) =>
+      ["pointerdown", "keydown", "wheel"].forEach((e) =>
         document.addEventListener(e, activity, { passive: true }),
       );
     }
@@ -79,13 +81,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setExpiryHandler(() => {});
       if (Platform.OS === "web") {
         document.removeEventListener("visibilitychange", visibility);
-        ["pointerdown", "keydown", "wheel", "touchmove"].forEach((e) =>
+        ["pointerdown", "keydown", "wheel"].forEach((e) =>
           document.removeEventListener(e, activity),
         );
       }
     };
-  }, []);
-  const signOut = async () => {
+  }, [setUser]);
+  const signOut = useCallback(async () => {
     try {
       await Promise.allSettled(Array.from(signOutCleanups).map((fn) => Promise.resolve(fn())));
       await logout();
@@ -93,15 +95,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setUser(null);
       router.replace("/auth");
     }
-  };
+  }, [setUser]);
+  const contextValue = useMemo(
+    () => ({ user, setUser, signOut }),
+    [user, setUser, signOut],
+  );
   return (
-    <Context.Provider value={{ user, setUser, signOut }}>
+    <Context.Provider value={contextValue}>
       {ready && (
-        <View
-          style={{ flex: 1 }}
-          onTouchStart={noteActivity}
-          onTouchMove={noteActivity}
-        >
+        <View style={{ flex: 1 }} onTouchStart={noteActivity}>
           {children}
         </View>
       )}

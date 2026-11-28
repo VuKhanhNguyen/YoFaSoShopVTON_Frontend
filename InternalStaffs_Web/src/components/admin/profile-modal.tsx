@@ -806,7 +806,7 @@ export function ProfileModal({
                   <div className="flex items-center gap-2">
                     <KeyRound className="h-4 w-4 text-accent-hover" />
                     <h4 className="text-xs font-bold uppercase tracking-wider text-accent-hover">
-                      Đổi mật khẩu quản trị viên (Bắt buộc xác thực OTP)
+                      Đổi mật khẩu quản trị viên
                     </h4>
                   </div>
                   <p className="text-xs leading-relaxed text-muted-foreground">

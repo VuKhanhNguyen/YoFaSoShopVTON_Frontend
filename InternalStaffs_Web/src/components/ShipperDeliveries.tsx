@@ -204,7 +204,7 @@ function PwaBanner() {
       <p className="min-w-[140px] flex-1 text-xs font-semibold">
         {hint
           ? "Mở menu trình duyệt → “Thêm vào màn hình chính”."
-          : "Cài đặt App Shipper (PWA) & bật thông báo đẩy nhận đơn"}
+          : "Cài đặt App Shipper & bật thông báo"}
       </p>
       {webPushState === "disabled" && (
         <Button
@@ -215,7 +215,7 @@ function PwaBanner() {
           className="h-7 gap-1 border-accent/40 bg-transparent px-2 text-xs text-primary-foreground hover:bg-primary-foreground/10"
         >
           <BellRing className="h-3 w-3 text-accent" />
-          {webPushBusy ? "Đang bật…" : "Bật Push"}
+          {webPushBusy ? "Đang bật…" : "Bật"}
         </Button>
       )}
       <Button
@@ -275,14 +275,14 @@ function RouteView({
       </div>
       <div className="grid grid-cols-2 gap-3">
         <Button className="h-14 text-base" onClick={onScan}>
-          <Plus className="h-5 w-5" /> Quét nhận thêm kiện
+        <Plus className="h-5 w-5" /> Nhận thêm kiện hàng
         </Button>
         <Button variant="outline" className="h-14 text-base" onClick={onSettle}>
           <Banknote className="h-5 w-5" /> Quyết toán ca
         </Button>
       </div>
       <p className="text-xs text-muted-foreground">
-        Đã xong {sum.delivered + sum.returns}/{sum.total} điểm
+        Đã xong {sum.delivered + sum.returns}/{sum.total} điểm giao
       </p>
       {route.length === 0 ? (
         <div className="rounded-lg border border-dashed border-border bg-surface p-8 text-center text-sm text-muted-foreground">
@@ -342,7 +342,7 @@ function RouteView({
                     <Navigation className="h-6 w-6" />
                   </a>
                   <Button className="h-14 text-sm font-bold" onClick={() => onOpen(s.maDon)}>
-                    CẬP NHẬT KẾT QUẢ GIAO <ArrowRight className="h-4 w-4" />
+                    CẬP NHẬT KẾT QUẢ GIAO
                   </Button>
                 </div>
               )}
@@ -516,7 +516,7 @@ function ScanView({
         )}
       </div>
       <Button className="h-14 w-full text-base" onClick={onBack}>
-        Xong — về lộ trình ({route.length} kiện)
+        Xong — về lộ trình ({route.length} kiện hàng)
       </Button>
     </main>
   );
@@ -621,17 +621,17 @@ function StopView({
       </div>
 
       {mode === "choose" && (
-        <div className="grid flex-1 grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-3">
           <button
             onClick={() => setMode("ok")}
-            className="flex min-h-48 flex-col items-center justify-center gap-2 rounded-lg bg-success p-3 text-center text-lg font-extrabold text-success-foreground"
+            className="flex h-52 flex-col items-center justify-center gap-2 rounded-lg bg-success p-3 text-center text-lg font-extrabold text-success-foreground"
           >
             <CheckCircle2 className="h-10 w-10" />
             GIAO THÀNH CÔNG ({k})
           </button>
           <button
             onClick={() => setMode("fail")}
-            className="flex min-h-48 flex-col items-center justify-center gap-2 rounded-lg bg-warning p-3 text-center text-lg font-extrabold text-primary-foreground"
+            className="flex h-52 flex-col items-center justify-center gap-2 rounded-lg bg-warning p-3 text-center text-lg font-extrabold text-primary-foreground"
           >
             <RotateCcw className="h-10 w-10" />
             GIAO THẤT BẠI / HẸN LẠI
@@ -850,7 +850,7 @@ function SettleView({
         </p>
       ) : (
         <Button variant="success" className="h-16 w-full text-base font-bold" disabled={submitting} onClick={handleSettle}>
-          <Undo2 className="h-5 w-5" /> {submitting ? "ĐANG GỬI BIÊN BẢN..." : "XÁC NHẬN BÀN GIAO TIỀN COD CHO THU NGÂN"}
+          <Undo2 className="h-5 w-5" /> {submitting ? "ĐANG GỬI BIÊN BẢN..." : "BÀN GIAO TIỀN COD CHO THU NGÂN"}
         </Button>
       )}
     </main>

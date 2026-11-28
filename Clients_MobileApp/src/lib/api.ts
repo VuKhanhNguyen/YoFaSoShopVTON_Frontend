@@ -15,6 +15,16 @@ let lastAttempt = 0;
 let restoring: Promise<User | null> | null = null;
 let epoch = 0;
 let storageWrite: Promise<unknown> = Promise.resolve();
+const mutationListeners = new Set<(reason: "mutation" | "auth") => void>();
+export function onApiMutation(fn: (reason: "mutation" | "auth") => void) {
+  mutationListeners.add(fn);
+  return () => {
+    mutationListeners.delete(fn);
+  };
+}
+function notifyApiMutation(reason: "mutation" | "auth" = "mutation") {
+  mutationListeners.forEach((fn) => fn(reason));
+}
 export function setForeground(active: boolean) {
   foreground = active;
 }
@@ -43,6 +53,7 @@ export async function saveTokens(tokens: Tokens | null) {
   current = tokens;
   renewedAt = Date.now();
   lastAttempt = renewedAt;
+  notifyApiMutation("auth");
   if (Platform.OS !== "web") {
     const refresh = tokens && remembered ? tokens.refreshToken : null;
     // Tuần tự hóa ghi/xóa để refresh đang chạy không khôi phục phiên vừa đăng xuất.
@@ -250,6 +261,9 @@ export async function api<T>(
             Object.entries(details).filter(([, v]) => typeof v === "string"),
           ) as Record<string, string>),
     );
+  }
+  if (method !== "GET") {
+    notifyApiMutation();
   }
   return result as T;
 }

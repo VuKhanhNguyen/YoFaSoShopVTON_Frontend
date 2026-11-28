@@ -387,7 +387,7 @@ export function Login() {
                     onClick={handleStartForgot}
                     className="text-xs font-semibold text-accent-hover hover:underline"
                   >
-                    Quên mật khẩu? (Admin)
+                    Quên mật khẩu? (Admin only)
                   </button>
                 </div>
 

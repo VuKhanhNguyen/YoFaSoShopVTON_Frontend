@@ -12,10 +12,12 @@ export function StaffHeader({
   title,
   children,
   className = "",
+  titleClassName = "text-[10px]",
 }: {
   title: string;
   children?: ReactNode;
   className?: string;
+  titleClassName?: string;
 }) {
   const { user } = useAuth();
   return (
@@ -31,7 +33,7 @@ export function StaffHeader({
           className="h-8 w-auto object-contain"
           priority
         />
-        <span className="text-base font-bold tracking-wide text-accent">{title}</span>
+        <span className={`font-bold tracking-wide text-accent ${titleClassName}`}>{title}</span>
       </Link>
       {children}
       <div className="ml-auto flex items-center gap-2">

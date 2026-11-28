@@ -85,7 +85,7 @@ export interface RealStaffUser {
 const ROLE_OPTIONS = [
   { id: "VT003", role: "ROLE_STAFF_CASHIER", label: "Thu ngân bán lẻ POS" },
   { id: "VT004", role: "ROLE_STAFF_WAREHOUSE", label: "Nhân viên kho / điều phối" },
-  { id: "VT005", role: "ROLE_STAFF_SHIPPER", label: "Nhân viên giao vận nội bộ" },
+  { id: "VT005", role: "ROLE_STAFF_SHIPPER", label: "Nhân viên giao vận" },
   { id: "VT001", role: "ROLE_SHOP_ADMIN", label: "Chủ shop / Quản trị viên" },
 ];
 
@@ -616,7 +616,7 @@ export function Governance({
   return (
     <>
       <PageHeading
-        eyebrow="Governance · Approvals & Audit"
+        eyebrow="Quản trị · Phê duyệt & Kiểm toán"
         title="Phê duyệt vận hành & phân quyền hệ thống"
         detail="Đối soát kết ca POS, kiểm kê kho, quản trị sổ nhân sự RBAC và nhật ký kiểm toán"
       />
@@ -798,7 +798,7 @@ export function Governance({
             unit="ca làm việc"
           />
           <p className="mt-3 text-xs text-muted-foreground">
-            Hiển thị {filteredShifts.length} ca làm việc · Dữ liệu đồng bộ trực tiếp từ bảng <code>CaLamViecThuNgan</code>.
+            Hiển thị {filteredShifts.length} ca làm việc.
           </p>
         </>
       )}
@@ -846,11 +846,12 @@ export function Governance({
               }}
             >
               <option value="ALL">Tất cả loại biến động</option>
-              <option value="KIEM_KE">Kiểm kê cân bằng kho</option>
-              <option value="NHAP_HANG">Nhập kho bổ sung</option>
-              <option value="BAN_HANG">Bán hàng (POS / Online)</option>
-              <option value="TRA_HANG">Trả hàng hoàn kho</option>
-              <option value="XUAT_HUY">Xuất hủy hư hỏng</option>
+              <option value="KIEM_KE_CAN_KHO">{vnLabel("KIEM_KE_CAN_KHO")}</option>
+              <option value="NHAP_KHO_BO_SUNG">{vnLabel("NHAP_KHO_BO_SUNG")}</option>
+              <option value="NHAP_KHO_HANG_HOAN">{vnLabel("NHAP_KHO_HANG_HOAN")}</option>
+              <option value="BAN_TAI_QUAY">{vnLabel("BAN_TAI_QUAY")}</option>
+              <option value="GIU_HANG_ONLINE">{vnLabel("GIU_HANG_ONLINE")}</option>
+              <option value="XUAT_KHO_GIAO_HANG">{vnLabel("XUAT_KHO_GIAO_HANG")}</option>
             </select>
           </div>
 
@@ -891,9 +892,12 @@ export function Governance({
                     <td>
                       <Badge
                         tone={
-                          m.type === "KIEM_KE"
+                          m.type === "KIEM_KE_CAN_KHO" || m.type === "KIEM_KE"
                             ? "info"
-                            : m.type === "NHAP_HANG" || m.type === "TRA_HANG"
+                            : m.type === "NHAP_KHO_BO_SUNG" ||
+                              m.type === "NHAP_KHO_HANG_HOAN" ||
+                              m.type === "NHAP_HANG" ||
+                              m.type === "TRA_HANG"
                             ? "success"
                             : "warning"
                         }
@@ -949,7 +953,7 @@ export function Governance({
             unit="bản ghi"
           />
           <p className="mt-3 text-xs text-muted-foreground">
-            Hiển thị {filteredMovements.length} bản ghi biến động · Dữ liệu đồng bộ trực tiếp từ bảng <code>BienDongKho</code>.
+            Hiển thị {filteredMovements.length} bản ghi biến động.
           </p>
         </>
       )}
@@ -1233,7 +1237,7 @@ export function Governance({
             unit="sự kiện"
           />
           <p className="mt-3 text-xs text-muted-foreground">
-            Hiển thị {filteredLogs.length} sự kiện · Dữ liệu đồng bộ trực tiếp từ các bảng sổ cái MySQL (<code>BienDongKho</code>, <code>CaLamViecThuNgan</code>, <code>DonHang</code>).
+            Hiển thị {filteredLogs.length} sự kiện.
           </p>
         </>
       )}
@@ -1404,7 +1408,7 @@ export function Governance({
                     >
                       {ROLE_OPTIONS.map((r) => (
                         <option key={r.id} value={r.id}>
-                          {r.label} ({r.role})
+                          {r.label}
                         </option>
                       ))}
                     </select>
@@ -1631,14 +1635,14 @@ export function Governance({
               </div>
               <div className="rounded-lg border border-border bg-muted/20 p-3">
                 <p className="text-xs text-muted-foreground">Giới tính</p>
-                <p className="font-semibold text-foreground">{staffDetailModal.gender === "NU" ? "Nữ" : "Nam"}</p>
+                <p className="font-semibold text-foreground">{vnLabel(staffDetailModal.gender) || "—"}</p>
               </div>
               <div className="rounded-lg border border-border bg-muted/20 p-3 sm:col-span-2">
                 <p className="text-xs text-muted-foreground">Vai trò & Phân quyền RBAC</p>
                 <div className="mt-1 flex flex-wrap gap-1.5">
                   {staffDetailModal.roles?.map((r) => (
                     <Badge key={r.roleId} tone="info">
-                      {r.label || r.name} ({r.roleId})
+                      {r.label || vnLabel(r.name)}
                     </Badge>
                   ))}
                 </div>

@@ -6,6 +6,7 @@ import { Colors, Fonts, Radii, Shadows, Spacing } from "@/constants/theme";
 import { useSession } from "@/lib/session";
 import { useResource } from "@/hooks/use-resource";
 import type { Row } from "@/lib/models";
+import { tenTrangThaiDonHang } from "@/lib/orders-data";
 import { useChatModal } from "@/lib/chat-context";
 import {
   RETURN_POLICY_POINTS,
@@ -151,7 +152,9 @@ export default function SupportScreen() {
                     </View>
                     <View style={{ flex: 1 }}>
                       <Text style={st.rowTitle}>Hỏi về đơn hàng {orderId}</Text>
-                      <Text style={st.rowSub}>Trạng thái hiện tại: {status || "Đang xử lý"}</Text>
+                      <Text style={st.rowSub}>
+                        Trạng thái hiện tại: {String(ord.statusLabel || "") || tenTrangThaiDonHang(status)}
+                      </Text>
                     </View>
                     <Ionicons name="chevron-forward" size={18} color={Colors.textMuted} />
                   </ScalePressable>
