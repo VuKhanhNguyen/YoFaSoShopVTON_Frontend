@@ -64,6 +64,7 @@ interface MoneyFlowItem {
   source: string;
   expected: number;
   actual: number;
+  pending?: number;
 }
 
 interface FinanceApiResponse {
@@ -97,7 +98,7 @@ const PAYMENT_COLORS: Record<string, string> = {
 };
 
 const CUSTOMER_TIER_COLORS: Record<string, string> = {
-  KIM_CUONG: "#8b5cf6",
+  KIM_CUONG: "#0284c7",
   VANG: "#f59e0b",
   BAC: "#64748b",
   DONG: "#b45309",
@@ -879,7 +880,14 @@ export function Finance() {
                   <tr key={f.id}>
                     <td>
                       <p className="font-semibold">{f.label}</p>
-                      <p className="mt-1 text-xs text-muted-foreground">{f.source}</p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {f.source}
+                        {Number(f.pending || 0) > 0 && (
+                          <span className="ml-2 rounded bg-warning-subtle px-1.5 py-0.5 font-mono text-[10px] font-bold text-warning">
+                            Chờ duyệt nộp: {vnd(Number(f.pending))}
+                          </span>
+                        )}
+                      </p>
                     </td>
                     <td className="font-mono">{vnd(Number(f.expected))}</td>
                     <td className="font-mono">{vnd(Number(f.actual))}</td>

@@ -68,6 +68,18 @@
     "path": "/admin/orders/{id}/confirm-payment"
   },
   {
+    "method": "POST",
+    "path": "/admin/orders/{id}/reopen-delivery"
+  },
+  {
+    "method": "POST",
+    "path": "/admin/orders/{id}/refund"
+  },
+  {
+    "method": "POST",
+    "path": "/admin/inventory/damaged/{id}/resolve"
+  },
+  {
     "method": "PATCH",
     "path": "/admin/orders/{id}"
   },
@@ -460,8 +472,24 @@
     "path": "/orders/{id}"
   },
   {
+    "method": "GET",
+    "path": "/orders/{id}/pod-photo"
+  },
+  {
     "method": "POST",
     "path": "/orders/{id}/cancel"
+  },
+  {
+    "method": "GET",
+    "path": "/pos/cod-settlements"
+  },
+  {
+    "method": "POST",
+    "path": "/pos/cod-settlements/{id}/confirm"
+  },
+  {
+    "method": "POST",
+    "path": "/pos/cod-settlements/{id}/reject"
   },
   {
     "method": "GET",
@@ -593,6 +621,10 @@
   },
   {
     "method": "GET",
+    "path": "/staff/inventory/damaged"
+  },
+  {
+    "method": "GET",
     "path": "/staff/inventory/low-stock"
   },
   {
@@ -617,7 +649,15 @@
   },
   {
     "method": "POST",
+    "path": "/staff/orders/{id}/unassign"
+  },
+  {
+    "method": "POST",
     "path": "/staff/orders/{id}/deliver"
+  },
+  {
+    "method": "POST",
+    "path": "/staff/orders/{id}/report-mistake"
   },
   {
     "method": "POST",
@@ -658,6 +698,10 @@
   {
     "method": "GET",
     "path": "/staff/shipper/pending-parcels"
+  },
+  {
+    "method": "GET",
+    "path": "/staff/shipper/settlement"
   },
   {
     "method": "POST",

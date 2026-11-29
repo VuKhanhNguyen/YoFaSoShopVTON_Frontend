@@ -113,8 +113,8 @@ export type ScanResult =
   | { kind: "wrong-variant"; scanned: string; expected: WhLine }
   | { kind: "unknown"; scanned: string };
 
-/** Đối soát 1 lần quét barcode hoặc nhập mã SKU với danh sách món cần đóng gói. */
-export function verifyScan(lines: WhLine[], scanned: Record<string, number>, barcode: string): ScanResult {
+/** Đối soát barcode hoặc nhập mã SKU (hỗ trợ bội số số lượng) với danh sách món cần đóng gói. */
+export function verifyScan(lines: WhLine[], scanned: Record<string, number>, barcode: string, increment = 1): ScanResult {
   const code = barcode.trim().toUpperCase();
   const line = lines.find((l) => l.barcode.toUpperCase() === code || l.sku.toUpperCase() === code);
   if (!line) {
@@ -128,11 +128,18 @@ export function verifyScan(lines: WhLine[], scanned: Record<string, number>, bar
   }
   const done = scanned[line.barcode] ?? 0;
   if (done >= line.qty) return { kind: "line-complete", line };
-  return { kind: "ok", line, done: done + 1, total: line.qty };
+  const nextDone = Math.min(line.qty, done + Math.max(1, increment));
+  return { kind: "ok", line, done: nextDone, total: line.qty };
 }
 
-export function applyScan(scanned: Record<string, number>, line: WhLine): Record<string, number> {
-  return { ...scanned, [line.barcode]: (scanned[line.barcode] ?? 0) + 1 };
+export function applyScan(scanned: Record<string, number>, line: WhLine, increment = 1): Record<string, number> {
+  const next = Math.min(line.qty, (scanned[line.barcode] ?? 0) + Math.max(1, increment));
+  return { ...scanned, [line.barcode]: next };
+}
+
+export function setLineScannedQty(scanned: Record<string, number>, line: WhLine, qty: number): Record<string, number> {
+  const clamped = Math.max(0, Math.min(line.qty, Math.floor(qty || 0)));
+  return { ...scanned, [line.barcode]: clamped };
 }
 
 export function scanProgress(lines: WhLine[], scanned: Record<string, number>): { done: number; total: number; complete: boolean } {

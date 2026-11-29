@@ -150,6 +150,8 @@ async function handle(
         path.includes("/images/") ||
         path === "/chat/images" ||
         path.startsWith("/chat/images/") ||
+        path.endsWith("/pod-photo") ||
+        path.endsWith("/deliver") ||
         path.endsWith("/mask/content") ||
         path === "/me/avatar"
           ? 180000

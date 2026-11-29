@@ -323,6 +323,10 @@ export function AdminOperations({
           status: string;
           paymentStatus: string;
           paymentMethod?: string;
+          hasPodPhoto?: boolean;
+          podPhotoUrl?: string | null;
+          collectedViaVietQr?: boolean;
+          settlementStatus?: string;
           discount?: number;
           subtotal?: number;
           collectAmount?: number;
@@ -341,8 +345,13 @@ export function AdminOperations({
             address: o.address || "Nhận tại quầy",
             shipper: o.shipperId ? `Shipper ${o.shipperId}` : "Chưa bàn giao",
             status: (o.status || "CHO_XAC_NHAN") as AdminOrderStatus,
+            paymentStatus: o.paymentStatus,
             paymentMethod: o.paymentMethod,
             paid: o.paymentStatus === "DA_THANH_TOAN",
+            hasPodPhoto: Boolean(o.hasPodPhoto || o.podPhotoUrl),
+            podPhotoUrl: o.podPhotoUrl || null,
+            collectedViaVietQr: Boolean(o.collectedViaVietQr),
+            settlementStatus: o.settlementStatus || "",
             lines: [
               {
                 name: "Sản phẩm đơn hàng",
@@ -477,6 +486,10 @@ export function AdminOperations({
         status: string;
         paymentStatus: string;
         paymentMethod?: string;
+        hasPodPhoto?: boolean;
+        podPhotoUrl?: string | null;
+        collectedViaVietQr?: boolean;
+        settlementStatus?: string;
         discount?: number;
         subtotal?: number;
         collectAmount?: number;
@@ -496,8 +509,13 @@ export function AdminOperations({
             address: o.address || "Nhận tại quầy",
             shipper: o.shipperId ? `Shipper ${o.shipperId}` : "Chưa bàn giao",
             status: (o.status || "CHO_XAC_NHAN") as AdminOrderStatus,
+            paymentStatus: o.paymentStatus,
             paymentMethod: o.paymentMethod,
             paid: o.paymentStatus === "DA_THANH_TOAN",
+            hasPodPhoto: Boolean(o.hasPodPhoto || o.podPhotoUrl),
+            podPhotoUrl: o.podPhotoUrl || null,
+            collectedViaVietQr: Boolean(o.collectedViaVietQr),
+            settlementStatus: o.settlementStatus || "",
             lines: [
               {
                 name: "Sản phẩm đơn hàng",
@@ -613,6 +631,10 @@ export function AdminOperations({
   useEffect(() => {
     if (!detail) return;
     api<{
+      paymentStatus?: string;
+      hasPodPhoto?: boolean;
+      podPhotoUrl?: string | null;
+      collectedViaVietQr?: boolean;
       items?: Array<{
         productName: string;
         quantity: number;
@@ -620,16 +642,31 @@ export function AdminOperations({
       }>;
     }>(`/staff/orders/${detail}`)
       .then((data) => {
-        if (data?.items && data.items.length > 0) {
-          const fetchedLines = data.items.map((it) => ({
-            name: it.productName,
-            qty: it.quantity,
-            price: it.unitPrice,
-          }));
-          setOrders((prev) =>
-            prev.map((o) => (o.id === detail ? { ...o, lines: fetchedLines } : o))
-          );
-        }
+        setOrders((prev) =>
+          prev.map((o) => {
+            if (o.id !== detail) return o;
+            const fetchedLines =
+              data?.items && data.items.length > 0
+                ? data.items.map((it) => ({
+                    name: it.productName,
+                    qty: it.quantity,
+                    price: it.unitPrice,
+                  }))
+                : o.lines;
+            return {
+              ...o,
+              lines: fetchedLines,
+              paymentStatus: data?.paymentStatus ?? o.paymentStatus,
+              paid: data?.paymentStatus ? data.paymentStatus === "DA_THANH_TOAN" : o.paid,
+              hasPodPhoto: Boolean(data?.hasPodPhoto || data?.podPhotoUrl || o.hasPodPhoto),
+              podPhotoUrl: data?.podPhotoUrl ?? o.podPhotoUrl ?? null,
+              collectedViaVietQr:
+                data?.collectedViaVietQr !== undefined
+                  ? Boolean(data.collectedViaVietQr)
+                  : o.collectedViaVietQr,
+            };
+          })
+        );
       })
       .catch(() => {});
   }, [detail, setOrders]);
@@ -957,8 +994,18 @@ export function AdminOperations({
                     <td className="text-xs">{o.shipper}</td>
                     <td className="font-mono">{vnd(adminOrderTotal(o))}</td>
                     <td>
-                      <Badge tone={o.paid ? "success" : "warning"}>
-                        {vnLabel(o.paid ? "DA_THANH_TOAN" : "CHUA_THANH_TOAN")}
+                      <Badge
+                        tone={
+                          o.paymentStatus === "DA_HOAN_TIEN"
+                            ? "info"
+                            : o.paid
+                            ? "success"
+                            : "warning"
+                        }
+                      >
+                        {vnLabel(
+                          o.paymentStatus || (o.paid ? "DA_THANH_TOAN" : "CHUA_THANH_TOAN")
+                        )}
                       </Badge>
                     </td>
                     <td>
@@ -1707,7 +1754,7 @@ export function AdminOperations({
             if (!open) setDetail(null);
           }}
         >
-          <DialogContent className="max-w-xl">
+          <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto">
             <DialogTitle>Đơn hàng {selected.id}</DialogTitle>
             <DialogDescription>
               {selected.customer} · {selected.phone} · {STATUS[selected.status]}
@@ -1722,7 +1769,7 @@ export function AdminOperations({
                     await api("/admin/orders/" + selected.id + "/confirm-payment", "POST", {
                       transactionRef: String(new FormData(form).get("reference") ?? "").trim(),
                     });
-                    setOrders((rows) => rows.map((o) => o.id === selected.id ? { ...o, paid: true } : o));
+                    setOrders((rows) => rows.map((o) => o.id === selected.id ? { ...o, paid: true, paymentStatus: "DA_THANH_TOAN" } : o));
                     pushToast({ tone: "success", title: "Đã xác nhận khoản tiền thực nhận." });
                   } catch (error) {
                     pushToast({ tone: "error", title: error instanceof Error ? error.message : "Không thể xác nhận thanh toán." });
@@ -1734,6 +1781,80 @@ export function AdminOperations({
                   <Button type="submit">Xác nhận đã đối soát tiền về</Button>
                 </form>
               )}
+
+              {["DA_HUY", "TRA_HANG"].includes(selected.status) &&
+                selected.paid &&
+                selected.paymentStatus !== "DA_HOAN_TIEN" && (
+                  <form
+                    className="mt-3 rounded-lg border border-warning/40 bg-warning/10 p-3 space-y-2"
+                    onSubmit={async (event) => {
+                      event.preventDefault();
+                      const form = event.currentTarget;
+                      const button = form.querySelector("button");
+                      if (button) button.disabled = true;
+                      const ref = String(new FormData(form).get("refundReference") ?? "").trim();
+                      try {
+                        await api(`/admin/orders/${selected.id}/refund`, "POST", {
+                          transactionRef: ref || undefined,
+                          note: note.trim() || undefined,
+                        });
+                        setOrders((rows) =>
+                          rows.map((o) =>
+                            o.id === selected.id
+                              ? {
+                                  ...o,
+                                  paid: false,
+                                  paymentStatus: "DA_HOAN_TIEN",
+                                  history: [
+                                    ...o.history,
+                                    `Đã hoàn tiền cho khách${ref ? ` (Mã GD: ${ref})` : ""}`,
+                                  ],
+                                }
+                              : o
+                          )
+                        );
+                        log(
+                          `Hoàn tiền đơn ${selected.id}`,
+                          ref ? `Mã giao dịch hoàn: ${ref}` : "Xác nhận hoàn tiền đơn hủy/trả"
+                        );
+                        pushToast({
+                          tone: "success",
+                          title: `Đã xác nhận hoàn tiền đơn ${selected.id}`,
+                        });
+                      } catch (err) {
+                        pushToast({
+                          tone: "error",
+                          title: err instanceof Error ? err.message : "Không thể xác nhận hoàn tiền.",
+                        });
+                      } finally {
+                        if (button) button.disabled = false;
+                      }
+                    }}
+                  >
+                    <p className="text-xs font-semibold text-foreground">
+                      Đơn {STATUS[selected.status].toLowerCase()} đã thu tiền trước — chờ hoàn tiền cho khách:
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        className={`${inputClass} flex-1 min-w-[200px] font-mono`}
+                        name="refundReference"
+                        aria-label="Mã giao dịch hoàn tiền"
+                        placeholder="Nhập mã GD chuyển khoản hoàn tiền (tùy chọn)..."
+                        maxLength={100}
+                      />
+                      <Button type="submit" variant="success" size="sm">
+                        Xác nhận đã hoàn tiền cho khách
+                      </Button>
+                    </div>
+                  </form>
+                )}
+
+              {selected.paymentStatus === "DA_HOAN_TIEN" && (
+                <div className="mt-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-foreground">
+                  Trạng thái thanh toán: <strong>{vnLabel("DA_HOAN_TIEN")}</strong>
+                </div>
+              )}
+
             <div className="space-y-2 border-y border-border py-3">
               {selected.lines.map((l) => (
                 <div key={l.name} className="flex justify-between gap-3 text-sm">
@@ -1750,6 +1871,44 @@ export function AdminOperations({
                 {vnd(adminOrderTotal(selected))}
               </p>
             </div>
+
+            {(selected.podPhotoUrl ||
+              (selected.status === "HOAN_TAT" && selected.channel === "ONLINE_APP")) && (
+              <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-foreground">
+                    Ảnh bằng chứng giao hàng (POD)
+                  </p>
+                  {selected.collectedViaVietQr && (
+                    <Badge tone="info">{vnLabel("VIETQR_SHOP_TAI_CUA")}</Badge>
+                  )}
+                </div>
+                {selected.podPhotoUrl ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCurrentPhoto(catalogImage(selected.podPhotoUrl));
+                      setPhoto(true);
+                    }}
+                    className="group relative block w-full overflow-hidden rounded-md border border-border bg-surface text-left"
+                  >
+                    <img
+                      src={catalogImage(selected.podPhotoUrl)}
+                      alt={`Ảnh bằng chứng giao hàng ${selected.id}`}
+                      className="max-h-52 w-full object-cover transition-transform group-hover:scale-[1.01]"
+                    />
+                    <span className="block border-t border-border bg-surface px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                      Bấm vào ảnh để phóng to kiểm tra chi tiết (chỉ Admin, Shipper giao đơn &amp; Khách đặt đơn được phép xem).
+                    </span>
+                  </button>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    Đơn hoàn tất trước khi cập nhật cột ảnh POD hoặc Shipper không đính kèm ảnh chụp tại điểm giao.
+                  </p>
+                )}
+              </div>
+            )}
+
             <Field label="Địa chỉ giao hàng">
               <textarea
                 className={`${inputClass} h-20 py-2`}
@@ -1778,6 +1937,56 @@ export function AdminOperations({
             </ul>
             {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
             <div className="flex flex-wrap justify-end gap-2">
+              {selected.status === "HOAN_TAT" &&
+                selected.channel === "ONLINE_APP" &&
+                !selected.settlementStatus && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={async () => {
+                      const reason = note.trim();
+                      if (!reason) {
+                        setError("Nhập lý do mở lại đơn vào ô Giải trình / Khiếu nại.");
+                        return;
+                      }
+                      try {
+                        await api(`/admin/orders/${selected.id}/reopen-delivery`, "POST", {
+                          reason,
+                        });
+                        setOrders((rows) =>
+                          rows.map((o) =>
+                            o.id === selected.id
+                              ? {
+                                  ...o,
+                                  status: "DANG_GIAO_HANG",
+                                  history: [
+                                    ...o.history,
+                                    `Chủ shop mở lại trạng thái Đang giao hàng: ${reason}`,
+                                  ],
+                                }
+                              : o
+                          )
+                        );
+                        log(`Mở lại đơn báo giao nhầm ${selected.id}`, reason);
+                        pushToast({
+                          tone: "success",
+                          title: `Đã mở lại đơn ${selected.id} về Đang giao hàng`,
+                        });
+                        setDetail(null);
+                      } catch (err) {
+                        const msg =
+                          err instanceof Error
+                            ? err.message
+                            : "Không thể mở lại đơn hàng đã hoàn tất.";
+                        setError(msg);
+                        pushToast({ tone: "error", title: msg });
+                      }
+                    }}
+                  >
+                    <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
+                    Mở lại đơn giao nhầm
+                  </Button>
+                )}
               <Button
                 variant="destructive"
                 disabled={["DA_HUY", "HOAN_TAT"].includes(selected.status)}
@@ -2230,12 +2439,20 @@ export function AdminOperations({
       {photo && (
         <Dialog open onOpenChange={setPhoto}>
           <DialogContent className="max-w-2xl">
-            <DialogTitle>Ảnh đánh giá thực tế</DialogTitle>
-            <DialogDescription>Ảnh chụp thực tế từ khách hàng đánh giá đơn hàng.</DialogDescription>
+            <DialogTitle>
+              {currentPhoto?.includes("/pod-photo")
+                ? "Ảnh bằng chứng giao hàng (POD)"
+                : "Ảnh đánh giá thực tế"}
+            </DialogTitle>
+            <DialogDescription>
+              {currentPhoto?.includes("/pod-photo")
+                ? "Ảnh chụp xác thực kiện hàng tại điểm giao (lưu trữ riêng tư trên Cloudflare R2 Private)."
+                : "Ảnh chụp thực tế từ khách hàng đánh giá đơn hàng."}
+            </DialogDescription>
             {currentPhoto ? (
               <img
                 src={currentPhoto}
-                alt="Ảnh đánh giá thực tế"
+                alt="Ảnh chứng thực thực tế"
                 className="mx-auto max-h-[75vh] w-auto max-w-full rounded-md object-contain"
               />
             ) : (

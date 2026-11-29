@@ -46,10 +46,48 @@ export interface RealShift {
   closedAt?: string;
   openingCash: number;
   cashSales?: number;
+  vietQrSales?: number;
+  codCashIn?: number;
+  codSettlementCount?: number;
   expectedCash?: number;
   countedCash?: number;
   status: string;
   note?: string;
+}
+
+export interface AdminCodSettlement {
+  id: string;
+  shipperId: string;
+  shipperName: string;
+  method: string;
+  amount: number;
+  orderCount?: number;
+  transferRef?: string;
+  orderIds: string[];
+  status: string;
+  note?: string;
+  rejectReason?: string;
+  shiftId?: string;
+  createdAt?: string;
+  confirmedAt?: string;
+}
+
+export interface DamagedInventoryItem {
+  id: string;
+  movementId?: string;
+  orderId?: string;
+  variantId: string;
+  sku?: string;
+  productName: string;
+  colorName?: string;
+  size?: string;
+  quantity: number;
+  disposition: string;
+  note?: string;
+  resolutionNote?: string;
+  recoveredAmount?: number;
+  recordedAt?: string;
+  resolvedAt?: string;
 }
 
 export interface RealMovement {
@@ -142,6 +180,20 @@ export function Governance({
   const [movementTypeFilter, setMovementTypeFilter] = useState("ALL");
   const [movementDetailModal, setMovementDetailModal] = useState<RealMovement | null>(null);
 
+  // COD Settlements (Shipper -> POS / Admin)
+  const [codSettlements, setCodSettlements] = useState<AdminCodSettlement[]>([]);
+  const [loadingCodSettlements, setLoadingCodSettlements] = useState(false);
+  const [processingSettlementId, setProcessingSettlementId] = useState<string | null>(null);
+
+  // Damaged / Liquidation Inventory state
+  const [damagedItems, setDamagedItems] = useState<DamagedInventoryItem[]>([]);
+  const [loadingDamaged, setLoadingDamaged] = useState(false);
+  const [damagedModalItem, setDamagedModalItem] = useState<DamagedInventoryItem | null>(null);
+  const [damagedAction, setDamagedAction] = useState<"PHUC_HOI_TON_KHO" | "DA_THANH_LY" | "DA_XUAT_HUY">("PHUC_HOI_TON_KHO");
+  const [damagedRecoveredAmount, setDamagedRecoveredAmount] = useState("");
+  const [damagedNote, setDamagedNote] = useState("");
+  const [resolvingDamaged, setResolvingDamaged] = useState(false);
+
   // Audit Logs state
   const [realLogs, setRealLogs] = useState<AuditEntry[]>([]);
   const [loadingLogs, setLoadingLogs] = useState(false);
@@ -224,6 +276,119 @@ export function Governance({
       console.warn("Could not load real inventory movements:", err);
     } finally {
       setLoadingMovements(false);
+    }
+  };
+
+  const loadCodSettlements = async () => {
+    setLoadingCodSettlements(true);
+    try {
+      const data = await api<AdminCodSettlement[]>("/pos/cod-settlements");
+      if (Array.isArray(data)) setCodSettlements(data);
+    } catch (err) {
+      console.warn("Could not load COD settlements:", err);
+    } finally {
+      setLoadingCodSettlements(false);
+    }
+  };
+
+  const loadDamagedItems = async () => {
+    setLoadingDamaged(true);
+    try {
+      const data = await api<DamagedInventoryItem[]>("/staff/inventory/damaged");
+      if (Array.isArray(data)) setDamagedItems(data);
+    } catch (err) {
+      console.warn("Could not load damaged inventory:", err);
+    } finally {
+      setLoadingDamaged(false);
+    }
+  };
+
+  const handleConfirmCodSettlement = async (s: AdminCodSettlement) => {
+    setProcessingSettlementId(s.id);
+    try {
+      await api(`/pos/cod-settlements/${encodeURIComponent(s.id)}/confirm`, "POST", {
+        method: s.method === "CHUYEN_KHOAN" ? "CHUYEN_KHOAN" : "TIEN_MAT",
+        note: "Chủ shop xác nhận đối soát tiền COD từ Shipper",
+      });
+      pushToast({
+        tone: "success",
+        title: `Đã xác nhận thu ${vnd(Number(s.amount || 0))} từ ${s.shipperName}`,
+      });
+      log(`Xác nhận phiếu COD ${s.id}`, `${s.shipperName} · ${vnLabel(s.method)}`);
+      await Promise.all([loadCodSettlements(), loadShifts()]);
+    } catch (err) {
+      pushToast({
+        tone: "error",
+        title: err instanceof Error ? err.message : "Không thể xác nhận phiếu COD",
+      });
+    } finally {
+      setProcessingSettlementId(null);
+    }
+  };
+
+  const handleRejectCodSettlement = async (s: AdminCodSettlement) => {
+    setProcessingSettlementId(s.id);
+    try {
+      await api(`/pos/cod-settlements/${encodeURIComponent(s.id)}/reject`, "POST", {
+        note: "Chủ shop yêu cầu Shipper kiểm tra lại số tiền / chứng từ bàn giao",
+      });
+      pushToast({
+        tone: "warning",
+        title: `Đã từ chối phiếu COD ${s.id}`,
+        detail: "Các đơn trong phiếu đã được mở khóa để Shipper lập lại phiếu quyết toán.",
+      });
+      log(`Từ chối phiếu COD ${s.id}`, s.shipperName);
+      await loadCodSettlements();
+    } catch (err) {
+      pushToast({
+        tone: "error",
+        title: err instanceof Error ? err.message : "Không thể từ chối phiếu COD",
+      });
+    } finally {
+      setProcessingSettlementId(null);
+    }
+  };
+
+  const handleResolveDamaged = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!damagedModalItem) return;
+    if (damagedAction === "DA_XUAT_HUY" && !damagedNote.trim()) {
+      pushToast({ tone: "error", title: "Vui lòng nhập lý do xuất hủy hàng lỗi." });
+      return;
+    }
+    const resolvedNote =
+      damagedNote.trim() ||
+      (damagedAction === "PHUC_HOI_TON_KHO"
+        ? "Đã giặt ủi / gắn tem đạt chuẩn, phục hồi tồn kho bán"
+        : "Đã xác nhận thanh lý hàng lỗi");
+    setResolvingDamaged(true);
+    try {
+      await api(`/admin/inventory/damaged/${encodeURIComponent(damagedModalItem.id)}/resolve`, "POST", {
+        action: damagedAction,
+        recoveredAmount:
+          damagedAction === "DA_THANH_LY" ? Number(damagedRecoveredAmount || 0) : 0,
+        note: resolvedNote,
+      });
+      pushToast({
+        tone: "success",
+        title: `Đã xử lý hàng lỗi: ${vnLabel(damagedAction)}`,
+        detail: `${damagedModalItem.productName} (×${damagedModalItem.quantity})`,
+      });
+      log(
+        `Xử lý kho hàng lỗi ${damagedModalItem.id}`,
+        `${vnLabel(damagedAction)} · ${damagedModalItem.productName}`
+      );
+      setDamagedModalItem(null);
+      setDamagedRecoveredAmount("");
+      setDamagedNote("");
+      await Promise.all([loadDamagedItems(), loadMovements()]);
+    } catch (err) {
+      pushToast({
+        tone: "error",
+        title: err instanceof Error ? err.message : "Không thể xử lý hồ sơ hàng lỗi.",
+      });
+    } finally {
+      setResolvingDamaged(false);
     }
   };
 
@@ -325,6 +490,18 @@ export function Governance({
       .catch((err) => {
         console.warn("Could not load real audit logs:", err);
       });
+
+    api<AdminCodSettlement[]>("/pos/cod-settlements")
+      .then((data) => {
+        if (active && Array.isArray(data)) setCodSettlements(data);
+      })
+      .catch(() => {});
+
+    api<DamagedInventoryItem[]>("/staff/inventory/damaged")
+      .then((data) => {
+        if (active && Array.isArray(data)) setDamagedItems(data);
+      })
+      .catch(() => {});
 
     return () => {
       active = false;
@@ -800,6 +977,123 @@ export function Governance({
           <p className="mt-3 text-xs text-muted-foreground">
             Hiển thị {filteredShifts.length} ca làm việc.
           </p>
+
+          <div className="mt-6 rounded-md border border-border bg-surface p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-foreground">
+                  Phiếu bàn giao tiền COD từ Shipper
+                </h3>
+                <p className="text-xs text-muted-foreground">
+                  Chủ shop có thể trực tiếp xác nhận thu tiền mặt / đối soát chuyển khoản COD khi Thu ngân đã đóng ca.
+                </p>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={loadCodSettlements}
+                disabled={loadingCodSettlements}
+              >
+                <RefreshCw
+                  className={`mr-1.5 h-3.5 w-3.5 ${loadingCodSettlements ? "animate-spin" : ""}`}
+                />
+                Làm mới phiếu COD
+              </Button>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="admin-table">
+                <thead>
+                  <tr>
+                    <th>Mã phiếu / Thời gian</th>
+                    <th>Shipper</th>
+                    <th>Hình thức nộp</th>
+                    <th>Số đơn</th>
+                    <th>Số tiền bàn giao</th>
+                    <th>Trạng thái</th>
+                    <th>Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {codSettlements.map((cs) => (
+                    <tr key={cs.id}>
+                      <td>
+                        <p className="font-mono text-xs font-bold text-foreground">
+                          {cs.id}
+                        </p>
+                        <p className="font-mono text-[11px] text-muted-foreground">
+                          {cs.createdAt ? cs.createdAt.replace("T", " ") : "—"}
+                        </p>
+                      </td>
+                      <td className="text-xs font-semibold">{cs.shipperName}</td>
+                      <td>
+                        <Badge tone={cs.method === "CHUYEN_KHOAN" ? "info" : "neutral"}>
+                          {vnLabel(cs.method)}
+                        </Badge>
+                        {cs.transferRef && (
+                          <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                            GD: {cs.transferRef}
+                          </p>
+                        )}
+                      </td>
+                      <td className="font-mono text-xs">{cs.orderCount ?? cs.orderIds?.length ?? 0} đơn</td>
+                      <td className="font-mono font-bold text-foreground">
+                        {vnd(Number(cs.amount || 0))}
+                      </td>
+                      <td>
+                        <Badge
+                          tone={
+                            cs.status === "DA_QUYET_TOAN"
+                              ? "success"
+                              : cs.status === "TU_CHOI"
+                              ? "danger"
+                              : "warning"
+                          }
+                        >
+                          {vnLabel(cs.status)}
+                        </Badge>
+                      </td>
+                      <td>
+                        {cs.status === "CHO_THU_NGAN_XAC_NHAN" ? (
+                          <div className="flex flex-wrap gap-1.5">
+                            <Button
+                              variant="success"
+                              size="sm"
+                              className="h-8 text-xs"
+                              disabled={processingSettlementId === cs.id}
+                              onClick={() => handleConfirmCodSettlement(cs)}
+                            >
+                              Xác nhận thu
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="h-8 text-xs"
+                              disabled={processingSettlementId === cs.id}
+                              onClick={() => handleRejectCodSettlement(cs)}
+                            >
+                              Từ chối
+                            </Button>
+                          </div>
+                        ) : (
+                          <span className="font-mono text-xs text-muted-foreground">
+                            {cs.shiftId ? `Ca ${cs.shiftId}` : "Đã đối soát"}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {codSettlements.length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="py-6 text-center text-xs text-muted-foreground">
+                        Chưa có phiếu bàn giao tiền COD nào từ Shipper.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </>
       )}
 
@@ -810,18 +1104,132 @@ export function Governance({
             <div>
               <h2 className="font-semibold">Duyệt kiểm kê kho & Lịch sử biến động tồn</h2>
               <p className="mt-1 text-xs text-muted-foreground">
-                Theo dõi toàn bộ lịch sử xuất - nhập - kiểm kê - hao hụt tồn kho sản phẩm.
+                Theo dõi toàn bộ lịch sử xuất - nhập - kiểm kê - hao hụt tồn kho sản phẩm và xử lý kho hàng lỗi.
               </p>
             </div>
             <div className="flex items-center gap-2">
-              <Button variant="outline" size="sm" onClick={loadMovements} disabled={loadingMovements}>
-                <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${loadingMovements ? "animate-spin" : ""}`} />
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  void loadMovements();
+                  void loadDamagedItems();
+                }}
+                disabled={loadingMovements || loadingDamaged}
+              >
+                <RefreshCw
+                  className={`mr-1.5 h-3.5 w-3.5 ${
+                    loadingMovements || loadingDamaged ? "animate-spin" : ""
+                  }`}
+                />
                 Làm mới dữ liệu
               </Button>
             </div>
           </div>
 
           <InventoryAuditReview onApproved={loadMovements} />
+
+          <div className="mb-6 rounded-md border border-border bg-surface p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-foreground">
+                  Kho hàng lỗi &amp; Chờ thanh lý ({damagedItems.filter((d) => d.disposition === "CHO_XU_LY_LOI").length} lô chờ xử lý)
+                </h3>
+                <p className="text-xs text-muted-foreground">
+                  Sản phẩm hoàn về không đạt chuẩn bán mới (rách tem, bẩn, lỗi đường may) được cách ly tại đây để Chủ shop quyết định phục hồi tồn kho, thanh lý hoặc xuất hủy.
+                </p>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="admin-table">
+                <thead>
+                  <tr>
+                    <th>Đơn / Thời gian</th>
+                    <th>Sản phẩm / SKU</th>
+                    <th>Số lượng</th>
+                    <th>Tình trạng xử lý</th>
+                    <th>Ghi chú / Thu hồi</th>
+                    <th>Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {damagedItems.map((item) => (
+                    <tr key={item.id}>
+                      <td>
+                        <p className="font-mono text-xs font-bold text-foreground">
+                          {item.orderId ? `#${item.orderId}` : item.id}
+                        </p>
+                        <p className="font-mono text-[11px] text-muted-foreground">
+                          {item.recordedAt ? item.recordedAt.replace("T", " ") : "—"}
+                        </p>
+                      </td>
+                      <td>
+                        <p className="font-semibold text-foreground">{item.productName}</p>
+                        <p className="mt-0.5 font-mono text-xs text-muted-foreground">
+                          {item.sku || item.variantId}
+                          {item.colorName ? ` · Màu ${item.colorName}` : ""}
+                          {item.size ? ` · Size ${item.size}` : ""}
+                        </p>
+                      </td>
+                      <td className="font-mono font-bold">{item.quantity}</td>
+                      <td>
+                        <Badge
+                          tone={
+                            item.disposition === "PHUC_HOI_TON_KHO"
+                              ? "success"
+                              : item.disposition === "DA_THANH_LY"
+                              ? "info"
+                              : item.disposition === "DA_XUAT_HUY"
+                              ? "danger"
+                              : "warning"
+                          }
+                        >
+                          {vnLabel(item.disposition)}
+                        </Badge>
+                      </td>
+                      <td className="max-w-[220px] text-xs text-muted-foreground">
+                        {item.disposition === "DA_THANH_LY" && Number(item.recoveredAmount || 0) > 0 && (
+                          <span className="block font-mono font-semibold text-foreground">
+                            Thu hồi: {vnd(Number(item.recoveredAmount))}
+                          </span>
+                        )}
+                        <span>{item.resolutionNote || item.note || "—"}</span>
+                      </td>
+                      <td>
+                        {item.disposition === "CHO_XU_LY_LOI" ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-8 text-xs"
+                            onClick={() => {
+                              setDamagedModalItem(item);
+                              setDamagedAction("PHUC_HOI_TON_KHO");
+                              setDamagedRecoveredAmount("");
+                              setDamagedNote("");
+                            }}
+                          >
+                            Xử lý hàng lỗi
+                          </Button>
+                        ) : (
+                          <span className="font-mono text-xs text-muted-foreground">
+                            {item.resolvedAt ? item.resolvedAt.slice(0, 10) : "Đã chốt"}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {damagedItems.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="py-6 text-center text-xs text-muted-foreground">
+                        Hiện không có sản phẩm nào trong kho cách ly hàng lỗi / chờ thanh lý.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
           <div className="mb-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_200px]">
             <div className="relative">
               <Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
@@ -1706,6 +2114,18 @@ export function Governance({
                 </p>
               </div>
               <div className="rounded-lg border border-border bg-muted/20 p-3">
+                <p className="text-xs text-muted-foreground">Tiền mặt COD nhận từ Shipper</p>
+                <p className="font-mono font-bold text-foreground">
+                  {vnd(Number(shiftDetailModal.codCashIn ?? 0))}
+                </p>
+              </div>
+              <div className="rounded-lg border border-border bg-muted/20 p-3">
+                <p className="text-xs text-muted-foreground">Doanh thu VietQR tại quầy (tham khảo)</p>
+                <p className="font-mono font-bold text-muted-foreground">
+                  {vnd(Number(shiftDetailModal.vietQrSales ?? 0))}
+                </p>
+              </div>
+              <div className="rounded-lg border border-border bg-muted/20 p-3">
                 <p className="text-xs text-muted-foreground">Tiền mặt sổ sách dự kiến</p>
                 <p className="font-mono font-bold text-accent">
                   {vnd(Number(shiftDetailModal.expectedCash ?? shiftDetailModal.openingCash))}
@@ -1792,6 +2212,86 @@ export function Governance({
                 Đóng
               </Button>
             </div>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {/* MODAL: DAMAGED INVENTORY RESOLUTION */}
+      {damagedModalItem && (
+        <Dialog open onOpenChange={(open) => !open && setDamagedModalItem(null)}>
+          <DialogContent className="max-w-lg">
+            <DialogTitle>Xử lý sản phẩm kho hàng lỗi</DialogTitle>
+            <DialogDescription>
+              {damagedModalItem.productName} · SL: {damagedModalItem.quantity} · Đơn tham chiếu:{" "}
+              {damagedModalItem.orderId ? `#${damagedModalItem.orderId}` : "—"}
+            </DialogDescription>
+            <form onSubmit={handleResolveDamaged} className="space-y-3 pt-2">
+              <Field label="Hướng xử lý cuối cùng">
+                <select
+                  className={inputClass}
+                  value={damagedAction}
+                  onChange={(e) =>
+                    setDamagedAction(
+                      e.target.value as "PHUC_HOI_TON_KHO" | "DA_THANH_LY" | "DA_XUAT_HUY"
+                    )
+                  }
+                >
+                  <option value="PHUC_HOI_TON_KHO">
+                    Đã giặt ủi / gắn lại tem → Phục hồi tồn kho bán chính (+{damagedModalItem.quantity})
+                  </option>
+                  <option value="DA_THANH_LY">
+                    Đã bán thanh lý hàng lỗi (ghi nhận số tiền thu hồi)
+                  </option>
+                  <option value="DA_XUAT_HUY">
+                    Hư hỏng nặng không thể khắc phục → Xuất hủy khỏi sổ
+                  </option>
+                </select>
+              </Field>
+
+              {damagedAction === "DA_THANH_LY" && (
+                <Field label="Số tiền thu hồi từ thanh lý (VNĐ)">
+                  <input
+                    type="number"
+                    min={0}
+                    className={`${inputClass} font-mono`}
+                    placeholder="VD: 150000"
+                    value={damagedRecoveredAmount}
+                    onChange={(e) => setDamagedRecoveredAmount(e.target.value)}
+                  />
+                </Field>
+              )}
+
+              <Field
+                label={
+                  damagedAction === "DA_XUAT_HUY"
+                    ? "Biên bản / Lý do xuất hủy (bắt buộc)"
+                    : "Ghi chú xử lý (tùy chọn)"
+                }
+              >
+                <textarea
+                  className={`${inputClass} h-20 py-2`}
+                  required={damagedAction === "DA_XUAT_HUY"}
+                  placeholder="Nhập tình trạng thực tế, người kiểm tra hoặc phương án xử lý..."
+                  value={damagedNote}
+                  onChange={(e) => setDamagedNote(e.target.value)}
+                />
+              </Field>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setDamagedModalItem(null)}
+                  disabled={resolvingDamaged}
+                >
+                  Hủy
+                </Button>
+                <Button type="submit" disabled={resolvingDamaged}>
+                  {resolvingDamaged && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
+                  Xác nhận chốt phương án
+                </Button>
+              </div>
+            </form>
           </DialogContent>
         </Dialog>
       )}

@@ -23,6 +23,8 @@ import {
   Sparkles,
   MapPin,
   PlusCircle,
+  Camera,
+  Banknote,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -30,8 +32,9 @@ import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/compone
 import { Loyalty } from "@/components/pos/loyalty";
 import { O2O } from "@/components/pos/o2o";
 import { Payment } from "@/components/pos/payment";
-import { Operations } from "@/components/pos/operations";
+import { Operations, type PosOperationsTab } from "@/components/pos/operations";
 import { Receipt } from "@/components/pos/receipt";
+import { CameraBarcodeScanner, extractScannedCode } from "@/components/barcode-scanner";
 import { StaffNotificationPopover } from "@/components/staff-notifications";
 import { RoleSwitcher } from "@/components/role-switcher";
 import { useRequireAuth } from "@/lib/auth";
@@ -58,12 +61,19 @@ const SHORTCUTS = [
   ["F12", "Kết ca"],
 ] as const;
 
-function PosSearchParamsSync({ onOpenShift }: { onOpenShift: () => void }) {
+function PosSearchParamsSync({
+  onOpenShift,
+  onOpenCod,
+}: {
+  onOpenShift: () => void;
+  onOpenCod: () => void;
+}) {
   const sp = useSearchParams();
   const panelParam = sp.get("panel");
   useEffect(() => {
     if (panelParam === "shift") onOpenShift();
-  }, [panelParam, onOpenShift]);
+    else if (panelParam === "cod") onOpenCod();
+  }, [panelParam, onOpenShift, onOpenCod]);
   return null;
 }
 
@@ -134,7 +144,9 @@ export function PosTerminal() {
 
   // Modals & Panels
   const [panel, setPanel] = useState<"loyalty" | "o2o" | "payment" | "operations" | "stock" | null>(null);
-  const [operationsTab, setOperationsTab] = useState<"orders" | "shift">("orders");
+  const [operationsTab, setOperationsTab] = useState<PosOperationsTab>("orders");
+  const [posCameraOpen, setPosCameraOpen] = useState(false);
+  const [pendingCodCount, setPendingCodCount] = useState(0);
   const [stockLowList, setStockLowList] = useState<any[]>([]);
   const [loadingStock, setLoadingStock] = useState(false);
   const [cancelCartOpen, setCancelCartOpen] = useState(false);
@@ -468,9 +480,9 @@ export function PosTerminal() {
     }
   };
 
-  // Barcode Scanning / Manual SKU Lookup from DB
-  const scanBarcode = async () => {
-    const cleanCode = code.trim();
+  // Barcode Scanning / Manual SKU Lookup from DB (hoặc từ Camera)
+  const scanBarcode = async (explicitRaw?: string) => {
+    const cleanCode = extractScannedCode(explicitRaw ?? code);
     if (!cleanCode) return;
     try {
       const v = await api<any>(`/staff/variants/by-sku?sku=${encodeURIComponent(cleanCode)}`);
@@ -585,7 +597,7 @@ export function PosTerminal() {
       voucher: !birthdayActive && voucher ? voucher : undefined,
       sessionId: effectiveSessionId,
       cashReceived: tendered,
-      paymentMethod: method === "QR" ? "VIETQR" : "COD",
+      paymentMethod: method === "CASH" ? "TIEN_MAT_TAI_QUAY" : "VIETQR_TAI_QUAY",
     };
 
     try {
@@ -766,8 +778,28 @@ export function PosTerminal() {
     return () => window.removeEventListener("keydown", onKey);
   }, [panel]);
 
+  const refreshPendingCodCount = useCallback(() => {
+    if (!authorized) return;
+    api<Array<{ status: string }>>("/pos/cod-settlements?status=CHO_THU_NGAN_XAC_NHAN")
+      .then((rows) => {
+        if (Array.isArray(rows)) setPendingCodCount(rows.length);
+      })
+      .catch(() => {});
+  }, [authorized]);
+
+  useEffect(() => {
+    refreshPendingCodCount();
+    const id = setInterval(refreshPendingCodCount, 20000);
+    return () => clearInterval(id);
+  }, [refreshPendingCodCount]);
+
   const handleOpenShiftFromParam = useCallback(() => {
     setOperationsTab("shift");
+    setPanel("operations");
+  }, []);
+
+  const handleOpenCodFromParam = useCallback(() => {
+    setOperationsTab("cod");
     setPanel("operations");
   }, []);
 
@@ -802,7 +834,10 @@ export function PosTerminal() {
   return (
     <div className="flex h-dvh min-h-0 flex-col bg-canvas text-foreground select-none">
       <Suspense fallback={null}>
-        <PosSearchParamsSync onOpenShift={handleOpenShiftFromParam} />
+        <PosSearchParamsSync
+          onOpenShift={handleOpenShiftFromParam}
+          onOpenCod={handleOpenCodFromParam}
+        />
       </Suspense>
       {/* Top Status Bar */}
       <header className="flex min-h-14 shrink-0 flex-wrap items-center gap-x-5 gap-y-2 border-b border-border bg-surface px-4 py-2 z-10">
@@ -889,6 +924,23 @@ export function PosTerminal() {
             Đơn hàng & Đổi trả
           </Button>
 
+          <Button
+            variant={pendingCodCount > 0 ? "accent" : "outline"}
+            className="h-8 rounded-full px-3 text-xs gap-1.5"
+            onClick={() => {
+              setOperationsTab("cod");
+              setPanel("operations");
+            }}
+          >
+            <Banknote className="h-3.5 w-3.5" />
+            Nhận COD Shipper
+            {pendingCodCount > 0 && (
+              <span className="rounded-full bg-destructive px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                {pendingCodCount}
+              </span>
+            )}
+          </Button>
+
           {SHORTCUTS.map(([k, l]) => (
             <Button
               variant="outline"
@@ -940,24 +992,45 @@ export function PosTerminal() {
             mobileTab === "catalog" ? "flex flex-1" : "hidden md:flex"
           }`}
         >
-          {/* Barcode Search Box */}
-          <div className="relative">
-            <ScanBarcode className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-primary" />
-            <input
-              ref={scanRef}
-              autoFocus
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") scanBarcode();
-              }}
-              placeholder="Quét mã vạch barcode / nhập SKU rồi nhấn Enter…"
-              className="h-12 w-full rounded-lg border-2 border-primary bg-surface-muted pl-12 pr-4 font-mono text-sm xl:pr-40 outline-none placeholder:text-muted-foreground focus:bg-surface focus:border-accent"
-            />
-            <span className="absolute right-4 top-1/2 hidden -translate-y-1/2 font-mono xl:block text-[11px] text-muted-foreground">
-              BARCODE · ENTER
-            </span>
+          {/* Barcode Search Box + Camera Scanner */}
+          <div className="flex gap-2">
+            <div className="relative flex-1">
+              <ScanBarcode className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-primary" />
+              <input
+                ref={scanRef}
+                autoFocus
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void scanBarcode();
+                }}
+                placeholder="Quét mã vạch barcode / nhập SKU rồi nhấn Enter…"
+                className="h-12 w-full rounded-lg border-2 border-primary bg-surface-muted pl-12 pr-4 font-mono text-sm xl:pr-40 outline-none placeholder:text-muted-foreground focus:bg-surface focus:border-accent"
+              />
+              <span className="absolute right-4 top-1/2 hidden -translate-y-1/2 font-mono xl:block text-[11px] text-muted-foreground">
+                BARCODE · ENTER
+              </span>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setPosCameraOpen((v) => !v)}
+              title="Dùng Camera điện thoại / Webcam làm máy quét mã vạch SKU"
+              className="h-12 shrink-0 gap-1.5 px-3.5 text-xs font-bold"
+            >
+              <Camera className="h-4 w-4 text-accent-hover" />
+              <span className="hidden sm:inline">{posCameraOpen ? "Đóng quét" : "Quét Camera"}</span>
+            </Button>
           </div>
+
+          <CameraBarcodeScanner
+            open={posCameraOpen}
+            continuous
+            title="Máy quét Camera POS — Thêm nhanh sản phẩm vào giỏ"
+            hint="Hướng camera vào thẻ bài mã vạch Code 128 hoặc QR sản phẩm để nạp thẳng vào hóa đơn"
+            onScan={(decoded) => void scanBarcode(decoded)}
+            onClose={() => setPosCameraOpen(false)}
+          />
 
           {/* Category Filter Pills (From Database) */}
           <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
@@ -1579,6 +1652,7 @@ export function PosTerminal() {
               onOrderUpdated={() => {
                 fetchProducts();
                 fetchShift();
+                refreshPendingCodCount();
               }}
             />
           )}

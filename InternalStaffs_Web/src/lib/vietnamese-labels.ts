@@ -205,6 +205,24 @@ export const VIETNAMESE_LABELS: Record<string, string> = {
   STAFF_WAREHOUSE: "Nhân viên kho",
   STAFF_SHIPPER: "Nhân viên giao vận",
   CUSTOMER: "Khách hàng",
+
+  // Quyết toán COD, Giao vận & Xử lý hàng hoàn lỗi
+  TIEN_MAT: "Tiền mặt",
+  CHUYEN_KHOAN: "Chuyển khoản ngân hàng",
+  VIETQR_SHOP_TAI_CUA: "VietQR Shop tại điểm giao",
+  CHO_THU_NGAN_XAC_NHAN: "Chờ thu ngân xác nhận",
+  DA_QUYET_TOAN: "Đã quyết toán",
+  TU_CHOI: "Từ chối — yêu cầu nộp lại",
+  CHO_XU_LY_LOI: "Chờ xử lý hàng lỗi",
+  PHUC_HOI_TON_KHO: "Đã sửa & nhập lại kho bán",
+  DA_THANH_LY: "Đã thanh lý",
+  DA_XUAT_HUY: "Đã xuất hủy",
+  HEN_LAI: "Hẹn giao lại",
+  HOAN_TRA: "Hoàn trả về kho",
+  KHONG_NGHE_MAY: "Khách không nghe máy",
+  HEN_GIAO_LAI: "Khách hẹn giao lại",
+  SAI_DIA_CHI: "Sai địa chỉ giao hàng",
+  TU_CHOI_NHAN: "Khách từ chối nhận hàng",
 };
 
 /**

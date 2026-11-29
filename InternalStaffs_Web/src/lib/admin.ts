@@ -16,7 +16,12 @@ export interface AdminOrder {
   shipper: string;
   status: AdminOrderStatus;
   paid: boolean;
+  paymentStatus?: string;
   paymentMethod?: string;
+  hasPodPhoto?: boolean;
+  podPhotoUrl?: string | null;
+  collectedViaVietQr?: boolean;
+  settlementStatus?: string;
   lines: { name: string; qty: number; price: number }[];
   discount: number;
   history: string[];

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   Alert,
   Image,
+  Modal,
   Platform,
   Pressable,
   RefreshControl,
@@ -17,7 +18,7 @@ import * as FileSystem from "expo-file-system/legacy";
 import { File as ExpoFile } from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
 import * as Sharing from "expo-sharing";
-import { api, publicUrl } from "@/lib/api";
+import { api, authImageSource, publicUrl } from "@/lib/api";
 import { useResource } from "@/hooks/use-resource";
 import type { Row } from "@/lib/models";
 import { Colors, Radii, Shadows } from "@/constants/theme";
@@ -54,6 +55,9 @@ export default function OrderDetailScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [downloadingQr, setDownloadingQr] = useState(false);
   const [downloadNotice, setDownloadNotice] = useState("");
+  const [podModalVisible, setPodModalVisible] = useState(false);
+  const [webPodUri, setWebPodUri] = useState<string | null>(null);
+  const [podLoadFailed, setPodLoadFailed] = useState(false);
 
   const handleDownloadQr = async () => {
     if (!id) return;
@@ -130,6 +134,35 @@ export default function OrderDetailScreen() {
   const o = state.data;
   const isCancelled = o?.status === "DA_HUY";
   const isReturned = o?.status === "TRA_HANG" || o?.status === "HOAN_VE_KHO";
+  const podPhotoPath = o?.podPhotoUrl ? String(o.podPhotoUrl) : "";
+
+  useEffect(() => {
+    setPodLoadFailed(false);
+    if (Platform.OS !== "web" || !podPhotoPath) {
+      setWebPodUri(null);
+      return;
+    }
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    const src = authImageSource(podPhotoPath);
+    fetch(src.uri, { headers: src.headers })
+      .then((res) => {
+        if (!res.ok) throw new Error("POD not available");
+        return res.blob();
+      })
+      .then((blob) => {
+        if (cancelled) return;
+        objectUrl = URL.createObjectURL(blob);
+        setWebPodUri(objectUrl);
+      })
+      .catch(() => {
+        if (!cancelled) setPodLoadFailed(true);
+      });
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [podPhotoPath]);
 
   const getStepIndex = (status?: string) => {
     switch (status) {
@@ -352,6 +385,73 @@ export default function OrderDetailScreen() {
 
         </View>
 
+        {/* Proof of Delivery (POD) Photo Card */}
+        {o?.status === "HOAN_TAT" &&
+          Boolean(podPhotoPath) &&
+          !podLoadFailed &&
+          (Platform.OS !== "web" || Boolean(webPodUri)) && (
+            <View style={st.card}>
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                <Text style={st.cardTitle}>Ảnh bằng chứng giao hàng (POD)</Text>
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 4,
+                    paddingHorizontal: 8,
+                    paddingVertical: 3,
+                    borderRadius: Radii.full,
+                    backgroundColor: Colors.surfaceMuted,
+                  }}
+                >
+                  <Ionicons name="shield-checkmark-outline" size={13} color={Colors.statusSuccess} />
+                  <Text style={{ fontSize: 11, fontFamily: "JakartaSemiBold", color: Colors.statusSuccess }}>
+                    Đã xác thực
+                  </Text>
+                </View>
+              </View>
+              <Pressable
+                onPress={() => setPodModalVisible(true)}
+                accessibilityLabel="Xem phóng to ảnh bằng chứng giao hàng"
+                style={{
+                  borderRadius: Radii.md,
+                  overflow: "hidden",
+                  borderWidth: 1,
+                  borderColor: Colors.borderHairline,
+                  backgroundColor: Colors.surfaceMuted,
+                }}
+              >
+                <Image
+                  source={
+                    Platform.OS === "web"
+                      ? { uri: webPodUri || "" }
+                      : authImageSource(podPhotoPath)
+                  }
+                  style={{ width: "100%", height: 210 }}
+                  resizeMode="cover"
+                  onError={() => setPodLoadFailed(true)}
+                />
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    paddingHorizontal: 12,
+                    paddingVertical: 8,
+                    backgroundColor: Colors.canvas,
+                  }}
+                >
+                  <Text style={{ fontSize: 12, fontFamily: "Jakarta", color: Colors.textSecondary }}>
+                    Ảnh kiện hàng do Shipper chụp tại điểm giao
+                  </Text>
+                  <Text style={{ fontSize: 12, fontFamily: "JakartaSemiBold", color: Colors.primary }}>
+                    Phóng to
+                  </Text>
+                </View>
+              </Pressable>
+            </View>
+          )}
+
         {/* VietQR Pending Payment Action if applicable */}
         {String(o?.paymentMethod || "").includes("VIETQR") &&
           o?.paymentStatus === "CHUA_THANH_TOAN" &&
@@ -502,14 +602,16 @@ export default function OrderDetailScreen() {
                 st.calcVal,
                 {
                   color:
-                    o?.paymentStatus === "DA_THANH_TOAN"
+                    o?.paymentStatus === "DA_THANH_TOAN" || o?.paymentStatus === "DA_HOAN_TIEN"
                       ? Colors.statusSuccess
                       : Colors.champagneDeep,
                   fontFamily: "JakartaSemiBold",
                 },
               ]}
             >
-              {o?.paymentStatus === "DA_THANH_TOAN"
+              {o?.paymentStatus === "DA_HOAN_TIEN"
+                ? "Đã hoàn tiền"
+                : o?.paymentStatus === "DA_THANH_TOAN"
                 ? "Đã thanh toán"
                 : "Chưa thanh toán"}
             </Text>
@@ -838,6 +940,58 @@ export default function OrderDetailScreen() {
           />
         </View>
       </Sheet>
+
+      {/* Fullscreen POD Photo Preview Modal */}
+      <Modal
+        visible={podModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPodModalVisible(false)}
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: "rgba(15, 23, 42, 0.92)",
+            justifyContent: "center",
+            alignItems: "center",
+            padding: 16,
+          }}
+        >
+          <Pressable
+            onPress={() => setPodModalVisible(false)}
+            accessibilityLabel="Đóng ảnh bằng chứng giao hàng"
+            style={{
+              position: "absolute",
+              top: 48,
+              right: 20,
+              zIndex: 10,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 6,
+              paddingHorizontal: 14,
+              paddingVertical: 8,
+              borderRadius: Radii.full,
+              backgroundColor: "rgba(255,255,255,0.16)",
+            }}
+          >
+            <Ionicons name="close" size={18} color="#FFFFFF" />
+            <Text style={{ color: "#FFFFFF", fontFamily: "JakartaSemiBold", fontSize: 13 }}>
+              Đóng
+            </Text>
+          </Pressable>
+          {Boolean(podPhotoPath) && (
+            <Image
+              source={
+                Platform.OS === "web"
+                  ? { uri: webPodUri || "" }
+                  : authImageSource(podPhotoPath)
+              }
+              style={{ width: "100%", height: "78%" }}
+              resizeMode="contain"
+            />
+          )}
+        </View>
+      </Modal>
 
       {/* Toast Feedback */}
       <AnimatedToast message={toast} tone="success" offset={24} />

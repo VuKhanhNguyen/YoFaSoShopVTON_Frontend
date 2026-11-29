@@ -1,4 +1,5 @@
 import { jsPDF } from "jspdf";
+import JsBarcode from "jsbarcode";
 import { type Order } from "./pos-workflows";
 import { type BienThe, vnd, thanhTien } from "./pos";
 import { type PickGroup, type WhOrder } from "./warehouse";
@@ -134,22 +135,28 @@ async function drawSvgSelector(
 }
 
 function drawBarcode1D(ctx: CanvasRenderingContext2D, code: string, centerX: number, y: number, maxW: number, h: number) {
-  const bars: number[] = [];
-  for (let i = 0; i < Math.max(code.length * 3, 24); i++) {
-    const c = code.charCodeAt(i % code.length);
-    bars.push(((c * (i + 7)) % 4) + 1);
+  try {
+    const barcodeCanvas = document.createElement("canvas");
+    JsBarcode(barcodeCanvas, code || "YFS", {
+      format: "CODE128",
+      width: 2.2,
+      height: h,
+      displayValue: false,
+      margin: 0,
+      background: "#ffffff",
+      lineColor: "#0f172a",
+    });
+    const drawW = Math.min(maxW, barcodeCanvas.width);
+    const drawX = centerX - drawW / 2;
+    ctx.drawImage(barcodeCanvas, drawX, y, drawW, h);
+  } catch {
+    ctx.save();
+    ctx.fillStyle = "#0f172a";
+    ctx.font = `700 22px ${FONT_MONO}`;
+    ctx.textAlign = "center";
+    ctx.fillText(code, centerX, y + h / 2);
+    ctx.restore();
   }
-  const unitSum = bars.reduce((a, b) => a + b + 1.2, 0);
-  const scale = Math.min(4.2, maxW / Math.max(unitSum, 1));
-  const totalW = unitSum * scale;
-  let curX = centerX - totalW / 2;
-  ctx.save();
-  ctx.fillStyle = "#0f172a";
-  for (const w of bars) {
-    ctx.fillRect(curX, y, w * scale, h);
-    curX += (w + 1.2) * scale;
-  }
-  ctx.restore();
 }
 
 function saveMultiPageCanvas(
@@ -655,7 +662,7 @@ export async function exportWaybillPdf(order: WhOrder): Promise<string> {
     y += 25;
   }
 
-  await drawSvgSelector(ctx, ".waybill svg", innerR - qrSize, receiverStartY + 6, qrSize);
+  await drawSvgSelector(ctx, "[data-waybill-qr] svg, .waybill svg", innerR - qrSize, receiverStartY + 6, qrSize);
   y = Math.max(y, receiverStartY + qrSize + 18);
   y += 14;
   drawRule(ctx, margin, W - margin, y, false, "#cbd5e1");

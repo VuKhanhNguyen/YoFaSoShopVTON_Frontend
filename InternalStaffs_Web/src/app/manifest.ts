@@ -6,7 +6,7 @@ export default function manifest(): MetadataRoute.Manifest {
     short_name: "YoFaSo Staff",
     description:
       "Ứng dụng vận hành đa kênh YoFaSo Shop dành cho Quản trị viên, Thu ngân POS, Nhân viên Kho và Shipper Giao vận.",
-    start_url: "/shipper/deliveries",
+    start_url: "/",
     scope: "/",
     display: "standalone",
     orientation: "portrait-primary",

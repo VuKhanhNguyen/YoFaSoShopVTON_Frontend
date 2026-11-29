@@ -12,9 +12,11 @@ import {
   Package,
   Clock,
   Phone,
+  Camera,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { CameraBarcodeScanner, extractScannedCode } from "@/components/barcode-scanner";
 import { api, catalogImage } from "@/lib/api";
 import { pushToast } from "@/lib/feedback";
 import { exportO2OPickingPdf } from "@/lib/receipt-pdf";
@@ -126,6 +128,7 @@ export function O2O({
   onPrint?: () => void;
 }) {
   const [mode, setMode] = useState<"session" | "product">("session");
+  const [o2oCameraOpen, setO2oCameraOpen] = useState(false);
 
   // Mode 1: Session ID and/or Customer Phone
   const [sessionId, setSessionId] = useState("");
@@ -471,7 +474,35 @@ export function O2O({
           <Package className="h-4 w-4" />
           Dự phòng: Mã SP / SKU + Gợi ý phối đồ
         </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="ml-auto gap-1.5"
+          onClick={() => setO2oCameraOpen((v) => !v)}
+        >
+          <Camera className="h-4 w-4 text-accent-hover" />
+          {o2oCameraOpen ? "Đóng Camera" : "Quét QR / SKU"}
+        </Button>
       </div>
+
+      <CameraBarcodeScanner
+        open={o2oCameraOpen}
+        title="Quét mã QR Phiên thử đồ VTON hoặc thẻ bài SKU"
+        onScan={(decoded) => {
+          const cleanSession = extractSessionId(decoded);
+          if (/^TD/i.test(cleanSession)) {
+            setMode("session");
+            setSessionId(cleanSession);
+          } else {
+            const sku = extractScannedCode(decoded);
+            setMode("product");
+            setProductQuery(sku);
+            void lookupProductOrSku(sku);
+          }
+        }}
+        onClose={() => setO2oCameraOpen(false)}
+      />
 
       {mode === "session" ? (
         <form
