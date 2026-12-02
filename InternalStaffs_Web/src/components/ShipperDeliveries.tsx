@@ -278,7 +278,10 @@ function RouteView({
           <p className="font-mono text-3xl font-bold text-foreground">{sum.activeCount}</p>
           <p className="text-xs font-semibold text-muted-foreground">Kiện còn phải giao</p>
           <p className="mt-1 font-mono text-[11px] text-muted-foreground">
-            Đã hoàn tất: {sum.delivered} · Hoàn kho: {sum.returns}
+            Đã hoàn tất: {sum.delivered}
+          </p>
+          <p className="mt-1 font-mono text-[11px] text-muted-foreground">
+            Hoàn kho: {sum.returns}
           </p>
         </div>
         <div className="rounded-xl border border-border bg-surface p-3">

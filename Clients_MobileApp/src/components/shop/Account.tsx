@@ -422,7 +422,7 @@ export const Account = memo(function Account() {
                 {[
                   {
                     icon: "shirt-outline" as const,
-                    title: "Tủ đồ Thử VTON & Vé O2O Fitting Pass",
+                    title: "Tủ đồ VTON & Vé O2O Fitting Pass",
                     sub: "Xem lại ảnh ướm thử và mã đối soát quầy",
                     action: () => router.push("/(shop)/wardrobe"),
                   },

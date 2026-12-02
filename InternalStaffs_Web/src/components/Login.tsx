@@ -275,7 +275,7 @@ export function Login() {
                   <Cpu className="h-4 w-4" />
                 </span>
                 <div className="min-w-0">
-                  <p className="truncate text-xs font-semibold text-white">Thử đồ ảo AI FASHN v1.6</p>
+                  <p className="truncate text-xs font-semibold text-white">Thử đồ ảo AI VTON</p>
                   <p className="truncate font-mono text-[11px] text-white/60">Cloud VTON High-Fidelity</p>
                 </div>
               </div>
@@ -295,8 +295,8 @@ export function Login() {
                   <ShieldCheck className="h-4 w-4" />
                 </span>
                 <div className="min-w-0">
-                  <p className="truncate text-xs font-semibold text-white">Bảo mật RBAC 4 Cấp độ</p>
-                  <p className="truncate font-mono text-[11px] text-white/60">Chuẩn Spring Security v6</p>
+                  <p className="truncate text-xs font-semibold text-white">Bảo mật - An toàn</p>
+                  <p className="truncate font-mono text-[11px] text-white/60">Dữ liệu được bảo vệ 100%</p>
                 </div>
               </div>
             </div>
@@ -342,7 +342,7 @@ export function Login() {
                     <input
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="cashierlanphuong hoặc adminyofaso"
+                      placeholder="Ví dụ: yofaso"
                       autoComplete="username"
                       className="h-11 w-full rounded-md border border-border bg-canvas pl-9 pr-3 text-sm outline-none focus:border-primary"
                     />
@@ -409,76 +409,7 @@ export function Login() {
                   {loading ? "ĐANG XÁC THỰC…" : "ĐĂNG NHẬP HỆ THỐNG"} <ArrowRight className="h-4 w-4" />
                 </Button>
 
-                <div className="mt-5 border-t border-border pt-4">
-                  <p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider mb-2.5">
-                    Tài khoản mẫu từ Database:
-                  </p>
-                  <div className="grid grid-cols-2 gap-2 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEmail("cashierlanphuong");
-                        setPass("TestingPassword123");
-                        setError("");
-                      }}
-                      className="flex items-center gap-2 p-2 rounded-lg border border-border bg-canvas hover:border-primary/50 text-left transition-colors"
-                    >
-                      <span className="text-base">💳</span>
-                      <div className="min-w-0">
-                        <p className="font-semibold text-foreground truncate">Thu ngân POS</p>
-                        <p className="font-mono text-[10px] text-muted-foreground truncate">cashierlanphuong</p>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEmail("adminyofaso");
-                        setPass("TestingPassword123");
-                        setError("");
-                      }}
-                      className="flex items-center gap-2 p-2 rounded-lg border border-border bg-canvas hover:border-primary/50 text-left transition-colors"
-                    >
-                      <span className="text-base">👑</span>
-                      <div className="min-w-0">
-                        <p className="font-semibold text-foreground truncate">Quản trị viên</p>
-                        <p className="font-mono text-[10px] text-muted-foreground truncate">adminyofaso</p>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEmail("whmanhhung");
-                        setPass("TestingPassword123");
-                        setError("");
-                      }}
-                      className="flex items-center gap-2 p-2 rounded-lg border border-border bg-canvas hover:border-primary/50 text-left transition-colors"
-                    >
-                      <span className="text-base">📦</span>
-                      <div className="min-w-0">
-                        <p className="font-semibold text-foreground truncate">Nhân viên kho</p>
-                        <p className="font-mono text-[10px] text-muted-foreground truncate">whmanhhung</p>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEmail("shipquocbao");
-                        setPass("TestingPassword123");
-                        setError("");
-                      }}
-                      className="flex items-center gap-2 p-2 rounded-lg border border-border bg-canvas hover:border-primary/50 text-left transition-colors"
-                    >
-                      <span className="text-base">🛵</span>
-                      <div className="min-w-0">
-                        <p className="font-semibold text-foreground truncate">Giao vận Shipper</p>
-                        <p className="font-mono text-[10px] text-muted-foreground truncate">shipquocbao</p>
-                      </div>
-                    </button>
-                  </div>
-                  <p className="mt-2 text-[11px] text-muted-foreground text-center">
-                    Mật khẩu mẫu chung: <code className="bg-canvas px-1 py-0.5 rounded font-mono font-bold text-foreground">TestingPassword123</code>
-                  </p>
-                </div>
+                
               </form>
             </>
           )}
@@ -723,7 +654,7 @@ export function Login() {
         </div>
 
         <p className="mt-6 text-center text-xs text-muted-foreground">
-          © 2026 YoFaSo Shop. Bảo mật phân quyền RBAC đa cấp độ theo chuẩn Spring Security.
+          © 2026 YoFaSo Shop  •  Bảo mật - Chính xác - Minh bạch.
         </p>
       </section>
     </div>

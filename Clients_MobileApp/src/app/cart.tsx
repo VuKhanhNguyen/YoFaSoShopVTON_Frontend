@@ -359,7 +359,7 @@ export default function CartScreen() {
                 Chọn tất cả ({selectedItems.length}/{inStockItems.length} sản phẩm)
               </Text>
             </Pressable>
-            <Text style={st.tipText}>Nhấn − để giảm/xóa</Text>
+            
           </View>
 
           {/* Cart Items List */}
