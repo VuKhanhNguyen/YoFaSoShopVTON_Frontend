@@ -1,0 +1,504 @@
+import { useEffect, useMemo, useState } from "react";
+import { AlertTriangle, Camera, CheckCircle2, ClipboardCheck, Minus, Plus, Send } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { CameraBarcodeScanner, extractScannedCode } from "@/components/barcode-scanner";
+import { auditSummary, variance, LOW_STOCK_THRESHOLD, type AuditItem } from "@/lib/warehouse";
+import { useResource } from "@/hooks/use-resource";
+import { api } from "@/lib/api";
+import { pushToast } from "@/lib/feedback";
+
+type AuditFilter = "all" | "uncounted" | "mismatched";
+
+/** UC_WH_AUDIT + UC_WH_REPORT + UC_LOW_STOCK — Kiểm kê theo dãy kệ (tối ưu cả Desktop & Mobile PWA + Camera quét SKU). */
+export function AuditReport({ onRefresh }: { onRefresh?: () => void }) {
+  const { data: remoteZones, loading: loadingZones, reload: reloadZones } = useResource<
+    Record<string, { label: string; items: AuditItem[] }>
+  >("/staff/inventory/audit-zones");
+  const { data: remoteSummary, loading: loadingSummary, reload: reloadSummary } = useResource<{
+    tonDau: number;
+    nhapMoi: number;
+    xuatBan: number;
+    tonCuoi: number;
+  }>("/staff/inventory/summary");
+  const { data: remoteLows, reload: reloadLows } = useResource<Record<string, unknown>[]>(
+    "/staff/inventory/low-stock?threshold=5",
+  );
+
+  const zones = remoteZones ?? {};
+  const zoneKeys = Object.keys(zones);
+  const [zone, setZone] = useState<string>("");
+  const [filter, setFilter] = useState<AuditFilter>("all");
+  const [cameraOpen, setCameraOpen] = useState(false);
+
+  useEffect(() => {
+    if (zoneKeys.length > 0 && !zones[zone]) {
+      setZone(zoneKeys[0]);
+    }
+  }, [zones, zoneKeys, zone]);
+
+  const [counts, setCounts] = useState<Record<string, number>>({});
+  const [reason, setReason] = useState("");
+  const [sent, setSent] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+
+  const zoneData = zones[zone] ?? { label: "Chưa chọn dãy kệ", items: [] };
+  const summary = useMemo(() => auditSummary(zoneData.items, counts), [zoneData, counts]);
+
+  const filteredItems = useMemo(() => {
+    return zoneData.items.filter((item) => {
+      const c = counts[item.sku];
+      const hasCount = c !== undefined && !Number.isNaN(c);
+      if (filter === "uncounted") return !hasCount;
+      if (filter === "mismatched") return hasCount && variance(item.book, c) !== 0;
+      return true;
+    });
+  }, [zoneData.items, counts, filter]);
+
+  const xnt = remoteSummary ?? { tonDau: 0, nhapMoi: 0, xuatBan: 0, tonCuoi: 0 };
+  const lows = remoteLows ?? [];
+
+  const setCount = (sku: string, v: string) => {
+    const n = v === "" ? NaN : Math.max(0, Math.floor(Number(v)));
+    setCounts((c) => ({ ...c, [sku]: n }));
+  };
+
+  const stepCount = (item: AuditItem, delta: number) => {
+    setCounts((prev) => {
+      const cur = prev[item.sku];
+      const base = cur === undefined || Number.isNaN(cur) ? item.book : cur;
+      return { ...prev, [item.sku]: Math.max(0, base + delta) };
+    });
+  };
+
+  const handleCameraScanSku = (raw: string) => {
+    const clean = extractScannedCode(raw);
+    if (!clean) return;
+    for (const [zKey, zVal] of Object.entries(zones)) {
+      const matched = zVal.items.find(
+        (it) => it.sku.toUpperCase() === clean || it.variantId?.toUpperCase() === clean,
+      );
+      if (matched) {
+        if (zKey !== zone) setZone(zKey);
+        setCounts((prev) => {
+          const cur = prev[matched.sku];
+          const next = cur === undefined || Number.isNaN(cur) ? 1 : cur + 1;
+          pushToast({
+            tone: "success",
+            title: `Đã đếm ${matched.ten} (${matched.size}): ${next} (Sổ sách: ${matched.book})`,
+          });
+          return { ...prev, [matched.sku]: next };
+        });
+        return;
+      }
+    }
+    pushToast({ tone: "warning", title: `Không tìm thấy mã SKU "${clean}" trên các dãy kệ.` });
+  };
+
+  const submit = async () => {
+    if (summary.checked === 0) {
+      pushToast({ tone: "warning", title: "Vui lòng nhập số thực đếm cho ít nhất 1 SKU." });
+      return;
+    }
+    if (summary.mismatched > 0 && !reason.trim()) {
+      pushToast({ tone: "warning", title: "Có chênh lệch kiểm kê — bắt buộc nhập lý do giải trình." });
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const lines = zoneData.items.flatMap((item) => {
+        const counted = counts[item.sku];
+        return item.variantId &&
+          item.revision != null &&
+          Number.isInteger(counted) &&
+          counted !== item.book
+          ? [{ variantId: item.variantId, book: item.book, counted, revision: item.revision }]
+          : [];
+      });
+      const draft = await api<{ id: string }>("/staff/inventory/audits", "POST", {
+        reason: reason.trim(),
+        lines,
+      });
+      setSent(true);
+      setCounts({});
+      pushToast({ tone: "success", title: "Đã gửi phiếu " + draft.id + " cho chủ shop duyệt." });
+      reloadZones();
+      reloadSummary();
+      reloadLows();
+      onRefresh?.();
+    } catch (e: unknown) {
+      pushToast({
+        tone: "error",
+        title: e instanceof Error ? e.message : "Không thể lưu phiếu điều chỉnh kiểm kê.",
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <section className="rounded-xl border border-border bg-surface">
+        <div className="space-y-3 border-b border-border px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ClipboardCheck className="h-4 w-4 text-accent" />
+              <h2 className="text-sm font-bold">KIỂM KÊ KHO — {zoneData.label}</h2>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setCameraOpen((v) => !v)}
+              className="h-9 gap-1.5 text-xs font-semibold"
+            >
+              <Camera className="h-3.5 w-3.5" />
+              {cameraOpen ? "Đóng Camera" : "Camera quét đếm SKU"}
+            </Button>
+          </div>
+
+          <CameraBarcodeScanner
+            open={cameraOpen}
+            continuous
+            title="Quét thẻ bài SKU để cộng +1 số thực đếm"
+            onScan={handleCameraScanSku}
+            onClose={() => setCameraOpen(false)}
+          />
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-1.5">
+              {zoneKeys.map((z) => (
+                <Button
+                  key={z}
+                  variant={zone === z ? "default" : "outline"}
+                  size="sm"
+                  aria-pressed={zone === z}
+                  onClick={() => {
+                    setZone(z);
+                    setSent(false);
+                  }}
+                  className="rounded-full"
+                >
+                  Dãy {z}
+                </Button>
+              ))}
+            </div>
+
+            <div className="flex gap-1 rounded-lg border border-border bg-surface-muted p-1 text-xs">
+              {(
+                [
+                  ["all", "Tất cả"],
+                  ["uncounted", "Chưa đếm"],
+                  ["mismatched", "Đang lệch"],
+                ] as const
+              ).map(([k, l]) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setFilter(k)}
+                  className={`rounded-md px-2.5 py-1 font-semibold ${
+                    filter === k
+                      ? "bg-primary text-primary-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {l}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* MOBILE PWA CARDS (< md) */}
+        <div className="divide-y divide-border md:hidden">
+          {loadingZones && (
+            <p className="p-6 text-center text-sm text-muted-foreground">
+              Đang tải danh mục giá kệ kiểm kê…
+            </p>
+          )}
+          {!loadingZones && filteredItems.length === 0 && (
+            <p className="p-6 text-center text-sm text-muted-foreground">
+              Không có SKU nào trong bộ lọc này.
+            </p>
+          )}
+          {filteredItems.map((item) => {
+            const c = counts[item.sku];
+            const hasCount = c !== undefined && !Number.isNaN(c);
+            const diff = hasCount ? variance(item.book, c) : null;
+            return (
+              <div key={item.sku} className="space-y-2.5 p-3.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-bold text-foreground">
+                      {item.ten}{" "}
+                      <span className="font-normal text-xs text-muted-foreground">
+                        ({item.size} / {item.mau})
+                      </span>
+                    </p>
+                    <p className="font-mono text-[11px] text-muted-foreground">
+                      Kệ {item.ke} · {item.sku}
+                    </p>
+                  </div>
+                  {diff === null ? (
+                    <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-bold text-muted-foreground">
+                      Chưa đếm
+                    </span>
+                  ) : diff === 0 ? (
+                    <span className="rounded-full bg-success-subtle px-2 py-0.5 text-[10px] font-bold text-success">
+                      Khớp 100%
+                    </span>
+                  ) : (
+                    <span className="rounded-full bg-danger-subtle px-2 py-0.5 text-[10px] font-bold text-destructive">
+                      {diff > 0 ? `Thừa +${diff}` : `Thiếu ${diff}`}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 rounded-lg bg-surface-muted px-3 py-2">
+                  <span className="text-xs text-muted-foreground">
+                    Sổ sách: <b className="font-mono text-sm text-foreground">{item.book}</b>
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => stepCount(item, -1)}
+                      aria-label={`Giảm số đếm ${item.sku}`}
+                      className="flex h-10 w-10 items-center justify-center rounded-md border border-border bg-surface text-foreground"
+                    >
+                      <Minus className="h-4 w-4" />
+                    </button>
+                    <input
+                      type="number"
+                      min={0}
+                      inputMode="numeric"
+                      aria-label={`Số thực đếm ${item.sku}`}
+                      value={hasCount ? c : ""}
+                      placeholder="—"
+                      onChange={(e) => setCount(item.sku, e.target.value)}
+                      className="h-10 w-16 rounded-md border border-border bg-surface text-center font-mono text-sm font-bold"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => stepCount(item, 1)}
+                      aria-label={`Tăng số đếm ${item.sku}`}
+                      className="flex h-10 w-10 items-center justify-center rounded-md border border-border bg-surface text-foreground"
+                    >
+                      <Plus className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* DESKTOP TABLE (>= md) */}
+        <table className="hidden w-full text-sm md:table">
+          <thead className="bg-muted text-left text-xs uppercase text-muted-foreground">
+            <tr>
+              <th className="px-4 py-2.5">Vị trí kệ</th>
+              <th className="px-3 py-2.5">SKU</th>
+              <th className="px-3 py-2.5">Tên hàng</th>
+              <th className="px-3 py-2.5 text-right">Tồn sổ sách</th>
+              <th className="px-3 py-2.5 text-center">Số thực đếm</th>
+              <th className="px-3 py-2.5 text-right">Chênh lệch</th>
+              <th className="px-4 py-2.5">Trạng thái</th>
+            </tr>
+          </thead>
+          <tbody>
+            {loadingZones && (
+              <tr>
+                <td colSpan={7} className="px-4 py-8 text-center text-sm text-muted-foreground">
+                  Đang tải danh mục giá kệ kiểm kê từ MySQL…
+                </td>
+              </tr>
+            )}
+            {!loadingZones && filteredItems.length === 0 && (
+              <tr>
+                <td colSpan={7} className="px-4 py-8 text-center text-sm text-muted-foreground">
+                  Không có biến thể nào trong bộ lọc này.
+                </td>
+              </tr>
+            )}
+            {filteredItems.map((item) => {
+              const c = counts[item.sku];
+              const hasCount = c !== undefined && !Number.isNaN(c);
+              const diff = hasCount ? variance(item.book, c) : null;
+              return (
+                <tr key={item.sku} className="border-b border-border last:border-b-0">
+                  <td className="px-4 py-2.5 font-mono text-xs">Kệ {item.ke}</td>
+                  <td className="px-3 py-2.5 font-mono text-xs">{item.sku}</td>
+                  <td className="px-3 py-2.5">
+                    {item.ten}{" "}
+                    <span className="text-xs text-muted-foreground">
+                      ({item.size} / {item.mau})
+                    </span>
+                  </td>
+                  <td className="px-3 py-2.5 text-right font-mono font-bold">{item.book}</td>
+                  <td className="px-3 py-2.5">
+                    <input
+                      type="number"
+                      min={0}
+                      inputMode="numeric"
+                      aria-label={`Số thực đếm ${item.sku}`}
+                      value={hasCount ? c : ""}
+                      onChange={(e) => setCount(item.sku, e.target.value)}
+                      className="mx-auto block h-10 w-20 rounded-md border border-border bg-background text-center font-mono text-sm font-bold outline-none focus:border-primary"
+                    />
+                  </td>
+                  <td
+                    className={`px-3 py-2.5 text-right font-mono font-bold ${
+                      diff === null ? "" : diff === 0 ? "text-success" : "text-destructive"
+                    }`}
+                  >
+                    {diff === null ? "—" : diff > 0 ? `+${diff}` : diff}
+                  </td>
+                  <td className="px-4 py-2.5">
+                    {diff === null ? (
+                      <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-bold text-muted-foreground">
+                        Chưa đếm
+                      </span>
+                    ) : diff === 0 ? (
+                      <span className="rounded-full bg-success-subtle px-2 py-0.5 text-[11px] font-bold text-success">
+                        Khớp 100%
+                      </span>
+                    ) : (
+                      <span className="rounded-full bg-danger-subtle px-2 py-0.5 text-[11px] font-bold text-destructive">
+                        {diff > 0 ? `Thừa ${diff}` : `Thiếu ${-diff}`}
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+
+        <div className="space-y-3 border-t border-border p-4">
+          <p className="text-sm">
+            Tổng SKU đã kiểm: <b className="font-mono">{summary.checked}</b>/{zoneData.items.length}{" "}
+            — Khớp: <b className="font-mono text-success">{summary.matched}</b> — Lệch:{" "}
+            <b className="font-mono text-destructive">{summary.mismatched}</b>
+            {summary.totalDiff !== 0 && (
+              <>
+                {" "}
+                (Tổng lệch:{" "}
+                <b className="font-mono text-destructive">
+                  {summary.totalDiff > 0 ? `+${summary.totalDiff}` : summary.totalDiff}
+                </b>
+                )
+              </>
+            )}
+          </p>
+          <textarea
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="Lý do giải trình chênh lệch: VD 1 áo sơ mi size L bị rách khuy khi thử đồ tại shop…"
+            rows={2}
+            className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary"
+          />
+          {sent ? (
+            <p className="flex items-center gap-2 rounded-md bg-success-subtle px-3 py-2.5 text-sm font-semibold text-success">
+              <CheckCircle2 className="h-4 w-4" /> Đã gửi phiếu kiểm kê chờ Chủ shop phê duyệt.
+            </p>
+          ) : (
+            <Button
+              disabled={!remoteZones || summary.mismatched === 0 || !reason.trim() || submitting}
+              onClick={() => void submit()}
+              className="h-12 w-full gap-2 text-sm font-bold sm:w-auto sm:px-8"
+            >
+              <Send className="h-4 w-4" />
+              {submitting ? "Đang lưu…" : "GỬI PHIẾU ĐỀ XUẤT ĐIỀU CHỈNH"}
+            </Button>
+          )}
+          {summary.mismatched > 0 && !reason.trim() && !sent && (
+            <p className="text-xs text-warning">
+              Có SKU lệch — bắt buộc nhập lý do giải trình trước khi gửi.
+            </p>
+          )}
+        </div>
+      </section>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <section className="rounded-xl border border-border bg-surface p-4">
+          <h2 className="text-sm font-bold">
+            Báo cáo Xuất — Nhập — Tồn{" "}
+            {loadingSummary && (
+              <span className="text-xs font-normal text-muted-foreground">(Đang tải…)</span>
+            )}
+          </h2>
+          <div className="mt-4 flex items-end justify-around gap-3">
+            {[
+              { label: "Tồn đầu kỳ", value: xnt.tonDau, cls: "bg-primary" },
+              { label: "Nhập mới", value: xnt.nhapMoi, cls: "bg-success" },
+              { label: "Xuất bán", value: xnt.xuatBan, cls: "bg-warning" },
+              { label: "Tồn cuối kỳ", value: xnt.tonCuoi, cls: "bg-accent" },
+            ].map((b) => (
+              <div key={b.label} className="flex flex-1 flex-col items-center gap-1">
+                <span className="font-mono text-sm font-bold">{b.value}</span>
+                <div
+                  className={`w-full max-w-16 rounded-t-md ${b.cls}`}
+                  style={{
+                    height: `${Math.max(
+                      16,
+                      Math.min(
+                        140,
+                        Math.round(
+                          ((b.value || 1) / Math.max(xnt.tonDau || 1, xnt.tonCuoi || 1, 100)) * 120,
+                        ),
+                      ),
+                    )}px`,
+                  }}
+                />
+                <span className="text-center text-[11px] text-muted-foreground">{b.label}</span>
+              </div>
+            ))}
+          </div>
+          <p className="mt-3 text-xs text-muted-foreground">
+            Số liệu tự động đối soát từ sổ cái biến động kho BienDongKho và bảng tồn kho BienTheSanPham.
+          </p>
+        </section>
+
+        <section className="rounded-xl border border-border bg-surface p-4">
+          <h2 className="flex items-center gap-2 text-sm font-bold">
+            <AlertTriangle className="h-4 w-4 text-warning" />
+            Cảnh báo tồn tối thiểu (≤ {LOW_STOCK_THRESHOLD} chiếc)
+          </h2>
+          <ul className="mt-3 space-y-2">
+            {lows.map((p) => {
+              const name = String(p.productName || p.name || p.ten || "Sản phẩm");
+              const sku = String(p.sku || p.barcode || p.variantId || "");
+              const size = String(p.size || p.kichCo || "M");
+              const stock = Number(p.stock ?? p.ton ?? p.quantity ?? 0);
+              return (
+                <li
+                  key={sku}
+                  className="flex items-center justify-between rounded-lg border border-warning/40 bg-warning-subtle px-3 py-2"
+                >
+                  <div>
+                    <p className="text-sm font-semibold">
+                      {name} (Size {size})
+                    </p>
+                    <p className="font-mono text-[11px] text-muted-foreground">{sku}</p>
+                  </div>
+                  <span className="text-right">
+                    <span className="block font-mono text-sm font-bold text-warning">
+                      Còn {stock}
+                    </span>
+                    <span className="block text-[11px] text-muted-foreground">
+                      Ngưỡng an toàn: {LOW_STOCK_THRESHOLD}
+                    </span>
+                  </span>
+                </li>
+              );
+            })}
+            {lows.length === 0 && (
+              <p className="py-4 text-center text-sm text-muted-foreground">
+                Không có SKU nào dưới ngưỡng an toàn.
+              </p>
+            )}
+          </ul>
+        </section>
+      </div>
+    </div>
+  );
+}
