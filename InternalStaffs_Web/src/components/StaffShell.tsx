@@ -137,7 +137,9 @@ export function StaffShell({ children }: { children: ReactNode }) {
       </main>
     );
   const user = state.data,
-    staff = user.roles.some((r) => r !== "ROLE_CUSTOMER"),
+    staff = user.roles.some((r) =>
+      ["ROLE_SHOP_ADMIN", "ROLE_STAFF_CASHIER", "ROLE_STAFF_WAREHOUSE", "ROLE_STAFF_SHIPPER"].includes(r),
+    ),
     current = links.find((l) => path.endsWith(l.slug));
   if (!staff)
     return (

@@ -382,7 +382,13 @@ export async function exportReceiptPdf(order: Order): Promise<string> {
   drawSummaryRow("TỔNG THANH TOÁN", vnd(totalDue), "#0f172a", true, 26);
 
   const methodLabel =
-    order.method === "CASH" ? "Tiền mặt tại quầy" : order.method === "QR" ? "VietQR Napas247" : "Thẻ POS";
+    order.method === "POINTS"
+      ? "Thanh toán bằng điểm thưởng"
+      : order.method === "CASH"
+      ? "Tiền mặt tại quầy"
+      : order.method === "QR"
+      ? "VietQR Napas247"
+      : "Thẻ POS";
   drawSummaryRow("Phương thức thanh toán", methodLabel, "#334155", false, 18);
 
   if (order.method === "CASH" && order.tendered) {

@@ -166,32 +166,48 @@ export function mapApiRowToNotification(r: Row, index = 0): AppNotification {
   };
 }
 
-// Hiển thị banner, âm thanh và cập nhật badge ngay cả khi app đang mở ở Foreground
+// Hiển thị banner, âm thanh và cập nhật badge (chỉ setBadge trên iOS; Android không gọi setNumber)
 if (Platform.OS !== "web") {
   Notifications.setNotificationHandler({
     handleNotification: async () => ({
       shouldShowBanner: true,
       shouldShowList: true,
       shouldPlaySound: true,
-      shouldSetBadge: true,
+      shouldSetBadge: Platform.OS === "ios",
     }),
+    handleError: (notificationId, err) => {
+      console.warn(`[Push] Lỗi xử lý thông báo ${notificationId}:`, err);
+    },
   });
 }
 
+const LEGACY_ANDROID_CHANNELS = ["default", "orders", "vton", "promotions", "chat"];
+
 async function ensureAndroidChannels() {
   if (Platform.OS !== "android") return;
+  // Xóa 5 kênh cũ bị lockscreenVisibility ẩn nội dung trước khi tạo 5 kênh *_v2 PUBLIC
+  await Promise.all(
+    LEGACY_ANDROID_CHANNELS.map((id) =>
+      Notifications.deleteNotificationChannelAsync(id).catch(() => {}),
+    ),
+  );
   const channels: { id: string; name: string; importance: Notifications.AndroidImportance }[] = [
-    { id: "default", name: "Thông báo chung", importance: Notifications.AndroidImportance.DEFAULT },
-    { id: "orders", name: "Cập nhật đơn hàng", importance: Notifications.AndroidImportance.HIGH },
-    { id: "vton", name: "Kết quả thử đồ VTON", importance: Notifications.AndroidImportance.HIGH },
-    { id: "promotions", name: "Ưu đãi & Khuyến mãi", importance: Notifications.AndroidImportance.DEFAULT },
-    { id: "chat", name: "Tin nhắn từ Chủ shop", importance: Notifications.AndroidImportance.MAX },
+    { id: "default_v2", name: "Thông báo chung", importance: Notifications.AndroidImportance.HIGH },
+    { id: "orders_v2", name: "Cập nhật đơn hàng", importance: Notifications.AndroidImportance.HIGH },
+    { id: "vton_v2", name: "Kết quả thử đồ VTON", importance: Notifications.AndroidImportance.HIGH },
+    { id: "promotions_v2", name: "Ưu đãi & Khuyến mãi", importance: Notifications.AndroidImportance.HIGH },
+    { id: "chat_v2", name: "Tin nhắn từ Chủ shop", importance: Notifications.AndroidImportance.MAX },
   ];
   await Promise.all(
     channels.map((ch) =>
       Notifications.setNotificationChannelAsync(ch.id, {
         name: ch.name,
         importance: ch.importance,
+        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+        sound: "default",
+        enableVibrate: true,
+        showBadge: true,
+        enableLights: true,
         vibrationPattern: [0, 220, 180, 220],
         lightColor: "#C9A227",
       }).catch(() => {}),
@@ -239,8 +255,16 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   const lastHandledResponseIdRef = useRef<string | null>(null);
   const expoGoLimited = Platform.OS === "android" && isRunningInExpoGo();
 
+  // Khởi tạo ngay 5 kênh thông báo Android *_v2 (lockscreenVisibility=PUBLIC) khi app vừa mở
+  useEffect(() => {
+    if (Platform.OS === "android") {
+      void ensureAndroidChannels();
+    }
+  }, []);
+
+  // Chỉ đồng bộ badge OS trên iOS (tránh setBadgeCountAsync(0) trên Android gọi notificationManager.cancelAll() xóa sạch banner)
   const syncOsBadge = useCallback((count: number) => {
-    if (Platform.OS === "web") return;
+    if (Platform.OS !== "ios") return;
     void Notifications.setBadgeCountAsync(Math.max(0, count)).catch(() => {});
   }, []);
 

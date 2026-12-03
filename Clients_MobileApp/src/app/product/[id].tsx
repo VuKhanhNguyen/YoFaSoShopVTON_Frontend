@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Image,
   Modal,
@@ -11,14 +11,14 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, Stack, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import Animated, {
   LinearTransition,
   ZoomIn,
   useReducedMotion,
 } from "react-native-reanimated";
-import { api, authImageSource, publicUrl } from "@/lib/api";
+import { api, ApiError, authImageSource, publicUrl } from "@/lib/api";
 import { useResource } from "@/hooks/use-resource";
 import { useSession } from "@/lib/session";
 import { type Product, type Review, type Row } from "@/lib/models";
@@ -32,7 +32,7 @@ import {
 import { Sheet } from "@/components/shop/ui";
 import { PrivateImage } from "@/components/shop/PrivateImage";
 import { CartActionButton } from "@/components/shop/ShopHeader";
-import { ScalePressable } from "@/components/shop/MotionPrimitives";
+import { AnimatedToast, ScalePressable } from "@/components/shop/MotionPrimitives";
 import { ProductDetailSkeleton, SmartImage } from "@/components/shop/Skeleton";
 
 const matchColor = (a?: string, b?: string): boolean => {
@@ -141,6 +141,35 @@ export default function ProductDetailScreen() {
   const [sizeGuideTab, setSizeGuideTab] = useState<keyof typeof SIZE_GUIDES>("AO_NU");
   const [cartSuccess, setCartSuccess] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [toast, setToast] = useState<{ message: string; tone: "success" | "warning" | "error" }>({
+    message: "",
+    tone: "success",
+  });
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showToast = useCallback(
+    (message: string, tone: "success" | "warning" | "error" = "success") => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      setToast({ message, tone });
+      toastTimerRef.current = setTimeout(() => {
+        setToast((prev) => ({ ...prev, message: "" }));
+      }, 2400);
+    },
+    [],
+  );
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const { reloadIfStale: reloadProductIfStale } = state;
+  const { reloadIfStale: reloadCartIfStale } = cartState;
+  useFocusEffect(
+    useCallback(() => {
+      reloadProductIfStale(10000);
+      if (user) reloadCartIfStale(10000);
+    }, [reloadProductIfStale, reloadCartIfStale, user]),
+  );
   const [zoomReviewPhoto, setZoomReviewPhoto] = useState<string | null>(null);
   const [brokenReviewAvatars, setBrokenReviewAvatars] = useState<Record<string, boolean>>({});
   const [sizeGridWidth, setSizeGridWidth] = useState(0);
@@ -298,20 +327,28 @@ export default function ProductDetailScreen() {
   const productDesc = !isMock && p?.description ? p.description : mockItem.moTa;
   const productMaterial = !isMock && p?.material ? p.material : mockItem.chatLieu;
 
-  // Active SKU derived from active slide or active color (Requirement 8)
-  const currentVariantByOption = !isMock && p?.variants
-    ? p.variants.find((v) => matchColor(v.colors, activeColor.hex) && v.size === effectiveSize)
-      || p.variants.find((v) => matchColor(v.colors, activeColor.hex))
-      || p.variants[0]
+  // Active SKU derived strictly from active color + active size (never silently fallback to another size!)
+  const exactVariant = !isMock && p?.variants
+    ? p.variants.find((v) => matchColor(v.colors, activeColor.hex) && v.size === effectiveSize) ?? null
     : null;
+  const currentVariantByOption = exactVariant;
 
   const activeSku = currentVariantByOption?.sku || activeColor.sku || `YFS-PR-${id}`;
 
   const currentMockVariant = mockItem.bienThe[selectedColorIndex] ?? mockItem.bienThe[0];
-  const stock = !isMock && currentVariantByOption
-    ? currentVariantByOption.stock
-    : currentMockVariant ? tonKho(currentMockVariant, effectiveSize as any) : 8;
-  const isSoldOut = stock <= 0;
+  const stock = !isMock
+    ? (currentVariantByOption ? Number(currentVariantByOption.stock ?? 0) : 0)
+    : currentMockVariant
+    ? tonKho(currentMockVariant, effectiveSize as any)
+    : 8;
+  const maxQty = Math.min(99, Math.max(0, stock));
+  const activeVariantId = currentVariantByOption?.variantId || activeSku;
+  const inCartQty =
+    cartState.data?.find((r) => String(r.variantId) === String(activeVariantId))
+      ? Number(cartState.data.find((r) => String(r.variantId) === String(activeVariantId))?.quantity || 0)
+      : 0;
+  const isSoldOut = stock <= 0 || (!isMock && !currentVariantByOption);
+  const atMaxStock = !isSoldOut && inCartQty >= maxQty;
 
   const cartCount =
     cartState.data?.reduce((s, r) => s + Number(r.quantity || 1), 0) ?? 0;
@@ -371,16 +408,41 @@ export default function ProductDetailScreen() {
       router.push("/auth");
       return;
     }
+    if (isSoldOut) {
+      showToast("Phân loại màu & size này hiện đã hết hàng.", "warning");
+      return;
+    }
+    if (atMaxStock) {
+      showToast(`Bạn đã có tối đa ${maxQty} sản phẩm này trong túi đồ.`, "warning");
+      return;
+    }
     setBusy(true);
     try {
-      const variantId = currentVariantByOption?.variantId || activeSku;
-      await api("/cart/items", "PUT", { variantId, quantity: 1 });
+      const nextQty = Math.min(maxQty, inCartQty + 1);
+      await api("/cart/items", "PUT", { variantId: activeVariantId, quantity: nextQty });
       setCartSuccess(true);
       setTimeout(() => setCartSuccess(false), 2000);
+      showToast(`Đã thêm vào túi đồ (${nextQty}/${maxQty})`, "success");
       cartState.reload();
-    } catch {
-      setCartSuccess(true);
-      setTimeout(() => setCartSuccess(false), 2000);
+    } catch (err) {
+      if (err instanceof ApiError && (err.code === "STOCK_INSUFFICIENT" || err.code === "PRODUCT_UNAVAILABLE")) {
+        const avail = err.details?.availableStock;
+        showToast(
+          typeof avail === "number"
+            ? avail <= 0
+              ? "Sản phẩm vừa hết hàng trong kho."
+              : `Tồn kho hiện chỉ còn ${avail} sản phẩm.`
+            : err.message,
+          "warning",
+        );
+      } else {
+        showToast(
+          err instanceof Error ? err.message : "Không thể thêm vào túi đồ. Vui lòng thử lại.",
+          "error",
+        );
+      }
+      state.reload();
+      cartState.reload();
     } finally {
       setBusy(false);
     }
@@ -890,11 +952,22 @@ export default function ProductDetailScreen() {
       <View style={st.actionDock}>
         <ScalePressable
           accessibilityRole="button"
-          accessibilityLabel="Thêm vào giỏ hàng"
+          accessibilityLabel={
+            isSoldOut
+              ? "Hết hàng"
+              : atMaxStock
+              ? `Đã đạt tối đa tồn kho (${maxQty})`
+              : "Thêm vào giỏ hàng"
+          }
+          accessibilityState={{ disabled: isSoldOut || atMaxStock || busy }}
           activeScale={0.9}
-          disabled={isSoldOut || busy}
+          disabled={isSoldOut || atMaxStock || busy}
           onPress={handleAddToCart}
-          style={[st.addToCartBtn, cartSuccess && { borderColor: Colors.statusSuccess }]}
+          style={[
+            st.addToCartBtn,
+            cartSuccess && { borderColor: Colors.statusSuccess },
+            (isSoldOut || atMaxStock) && { opacity: 0.38 },
+          ]}
         >
           {cartSuccess ? (
             <Animated.View
@@ -904,7 +977,11 @@ export default function ProductDetailScreen() {
               <Ionicons name="checkmark" size={22} color={Colors.statusSuccess} />
             </Animated.View>
           ) : (
-            <Ionicons name="bag-add-outline" size={22} color={Colors.primary} />
+            <Ionicons
+              name="bag-add-outline"
+              size={22}
+              color={isSoldOut || atMaxStock ? Colors.textMuted : Colors.primary}
+            />
           )}
         </ScalePressable>
 
@@ -1007,6 +1084,7 @@ export default function ProductDetailScreen() {
           )}
         </Pressable>
       </Modal>
+      <AnimatedToast message={toast.message} tone={toast.tone} offset={96} />
     </View>
   );
 }

@@ -166,7 +166,7 @@ export function AdminDashboard({ initialTab = "finance" }: { initialTab?: Tab })
       <Suspense fallback={null}>
         <AdminSearchParamsSync onSync={handleSearchSync} />
       </Suspense>
-      <StaffHeader title="ADMIN" className="h-14 py-0 flex-nowrap">
+      <StaffHeader title="ADMIN" className="min-h-14 py-1.5 sm:h-14 sm:py-0 sm:flex-nowrap">
         <span className="hidden items-center gap-1.5 text-xs text-muted-foreground sm:flex">
           <CheckCircle2 className="h-3.5 w-3.5 text-success" />
           Cổng điều hành chủ shop

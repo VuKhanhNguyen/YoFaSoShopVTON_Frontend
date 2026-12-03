@@ -27,6 +27,7 @@ import {
   Banknote,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Loyalty } from "@/components/pos/loyalty";
@@ -44,6 +45,7 @@ import { vnLabel } from "@/lib/vietnamese-labels";
 import {
   birthdayDiscount,
   birthdayEligible,
+  maxRedeemableByBalance,
   redeemedPoints,
   loadSet,
   type Customer,
@@ -119,6 +121,7 @@ export function PosTerminal() {
   const [customerId, setCustomerId] = useState<string | null>(null);
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [birthday, setBirthday] = useState(false);
+  const [useLoyaltyPoints, setUseLoyaltyPoints] = useState(false);
   const [pointRequest, setPointRequest] = useState(0);
   const [voucher, setVoucher] = useState("");
   const [voucherInput, setVoucherInput] = useState("");
@@ -131,6 +134,9 @@ export function PosTerminal() {
     comboDiscount: number;
     voucherDiscount: number;
     voucherName?: string;
+    pointsDiscount?: number;
+    redeemedPoints?: number;
+    maxRedeemablePoints?: number;
     totalDiscount: number;
     discountDetails: DiscountDetail[];
   } | null>(null);
@@ -268,7 +274,7 @@ export function PosTerminal() {
     }
   }, [authorized, fetchCategories, fetchProducts, fetchShift, fetchPromotions]);
 
-  // Live quote from server (/promotions/quote) for real Combo -5% + DB Voucher stacking
+  // Live quote from server (/promotions/quote) for real Combo -5% + DB Voucher + Loyalty Points stacking
   useEffect(() => {
     if (!authorized || don.length === 0) {
       setServerQuote(null);
@@ -277,6 +283,7 @@ export function PosTerminal() {
     let cancelled = false;
     const timer = setTimeout(async () => {
       try {
+        const effectiveVoucher = birthday ? "BIRTHDAY15" : voucher || undefined;
         const res = await api<any>("/promotions/quote", "POST", {
           items: don.map((d) => ({
             variantId: d.variantId || d.maQuanLy,
@@ -284,8 +291,10 @@ export function PosTerminal() {
             sessionId: d.sessionId || undefined,
           })),
           customerId: customerId || undefined,
-          voucher: !birthday && voucher ? voucher : undefined,
+          voucher: effectiveVoucher,
           sessionId: o2oSessionId || undefined,
+          useLoyaltyPoints: Boolean(customerId && useLoyaltyPoints),
+          redeemPoints: customerId && useLoyaltyPoints && pointRequest > 0 ? pointRequest : undefined,
         });
         if (!cancelled && res) {
           setServerQuote({
@@ -293,6 +302,9 @@ export function PosTerminal() {
             comboDiscount: Number(res.comboDiscount || 0),
             voucherDiscount: Number(res.voucherDiscount || 0),
             voucherName: res.voucherName ? String(res.voucherName) : undefined,
+            pointsDiscount: Number(res.pointsDiscount || 0),
+            redeemedPoints: Number(res.redeemedPoints || 0),
+            maxRedeemablePoints: Number(res.maxRedeemablePoints || 0),
             totalDiscount: Number(res.totalDiscount || 0),
             discountDetails: Array.isArray(res.discountDetails) ? res.discountDetails : [],
           });
@@ -315,7 +327,7 @@ export function PosTerminal() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [ready, user, don, voucher, birthday, customerId, o2oSessionId]);
+  }, [ready, user, authorized, don, voucher, birthday, customerId, o2oSessionId, useLoyaltyPoints, pointRequest]);
 
   // Resizable Splitter handlers
   const handlePointerDown = (e: React.PointerEvent) => {
@@ -352,9 +364,21 @@ export function PosTerminal() {
   const comboDiscount = serverQuote?.comboDiscount ?? 0;
   const birthdayActive = Boolean(birthday && customer && now && birthdayEligible(customer, now));
   const voucherDiscount = birthdayActive
-    ? birthdayDiscount(Math.max(0, tong - comboDiscount))
+    ? (serverQuote?.voucherDiscount ?? birthdayDiscount(Math.max(0, tong - comboDiscount)))
     : (serverQuote?.voucherDiscount ?? 0);
-  const pointsUsed = redeemedPoints(customer?.points ?? 0, pointRequest, Math.max(0, tong - comboDiscount - voucherDiscount));
+  const subtotalAfterVoucher = Math.max(0, tong - comboDiscount - voucherDiscount);
+  const maxBalancePts = customer ? maxRedeemableByBalance(customer.points) : 0;
+  const maxOrderPts = customer
+    ? serverQuote?.maxRedeemablePoints ?? redeemedPoints(customer.points, 500, subtotalAfterVoucher)
+    : 0;
+  const localPointsUsed =
+    customer && useLoyaltyPoints
+      ? redeemedPoints(customer.points, pointRequest > 0 ? pointRequest : 500, subtotalAfterVoucher)
+      : 0;
+  const pointsUsed =
+    customer && useLoyaltyPoints
+      ? (serverQuote?.redeemedPoints !== undefined ? serverQuote.redeemedPoints : localPointsUsed)
+      : 0;
   const giam = Math.min(tong, comboDiscount + voucherDiscount + pointsUsed * 100);
   const tt = tongThanhToan(don, giam);
   const discountDetails: DiscountDetail[] = [
@@ -530,6 +554,7 @@ export function PosTerminal() {
     setCustomerId(null);
     setCustomer(null);
     setBirthday(false);
+    setUseLoyaltyPoints(false);
     setPointRequest(0);
     setVoucher("");
     setVoucherInput("");
@@ -587,6 +612,8 @@ export function PosTerminal() {
   const completePayment = async (method: Method, tendered: number): Promise<Order | null> => {
     const key = crypto.randomUUID();
     const effectiveSessionId = o2oSessionId || don.find((d) => d.sessionId)?.sessionId || undefined;
+    const effectiveVoucher = birthdayActive ? "BIRTHDAY15" : voucher || undefined;
+    const isPointsOnly = method === "POINTS" || tt <= 0;
     const payload = {
       items: don.map((d) => ({
         variantId: d.variantId || d.maQuanLy,
@@ -594,32 +621,39 @@ export function PosTerminal() {
         sessionId: d.sessionId || effectiveSessionId || undefined,
       })),
       customerId: customerId || undefined,
-      voucher: !birthdayActive && voucher ? voucher : undefined,
+      voucher: effectiveVoucher,
       sessionId: effectiveSessionId,
-      cashReceived: tendered,
-      paymentMethod: method === "CASH" ? "TIEN_MAT_TAI_QUAY" : "VIETQR_TAI_QUAY",
+      useLoyaltyPoints: Boolean(customerId && useLoyaltyPoints && pointsUsed > 0),
+      redeemPoints: pointsUsed > 0 ? pointsUsed : undefined,
+      cashReceived: isPointsOnly ? 0 : tendered,
+      paymentMethod: isPointsOnly
+        ? "DIEM_THUONG"
+        : method === "CASH"
+        ? "TIEN_MAT_TAI_QUAY"
+        : "VIETQR_TAI_QUAY",
     };
 
     try {
       const res = await api<any>("/pos/orders", "POST", payload, key);
       const createdOrderId = res.orderId || res.id || `POS-${Date.now().toString().slice(-4)}`;
+      const serverRedeemed = Number(res.pointsRedeemed ?? res.redeemedPoints ?? pointsUsed) || 0;
 
       const createdOrder: Order = {
         id: createdOrderId,
         orderId: createdOrderId,
         created: new Date().toISOString(),
         lines: don,
-        discount: giam,
+        discount: Number(res.discount ?? giam),
         comboDiscount,
-        voucherCode: voucher || undefined,
+        voucherCode: effectiveVoucher,
         discountDetails,
-        pointsUsed,
+        pointsUsed: serverRedeemed,
         customerId: customerId ?? undefined,
         customerName: customer?.name ?? "Khách tại quầy",
         customerPhone: customer?.phone ?? "",
         cashierId: user?.name || "Thu ngân",
-        method,
-        tendered,
+        method: isPointsOnly ? "POINTS" : method,
+        tendered: isPointsOnly ? 0 : tendered,
         total: Number(res.total ?? tt),
         status: "HOAN_TAT",
         channel: "TAI_QUAY_POS",
@@ -641,6 +675,7 @@ export function PosTerminal() {
       setCustomerId(null);
       setCustomer(null);
       setBirthday(false);
+      setUseLoyaltyPoints(false);
       setPointRequest(0);
       setVoucher("");
       setO2oSessionId(null);
@@ -659,14 +694,16 @@ export function PosTerminal() {
   };
 
   // Customer Loyalty Assign
-  const assignCustomer = (c: Customer, birthdayVoucher: boolean, points: number) => {
+  const assignCustomer = (c: Customer, birthdayVoucher: boolean, points: number, usePointsIntent?: boolean) => {
     setCustomer(c);
     setCustomerId(c.id);
     setBirthday(birthdayVoucher);
     if (birthdayVoucher) setVoucher("");
-    setPointRequest(points);
+    const wantPoints = typeof usePointsIntent === "boolean" ? usePointsIntent : points > 0;
+    setUseLoyaltyPoints(wantPoints);
+    setPointRequest(wantPoints && points > 0 && tong > 0 ? points : 0);
     setPanel(null);
-    notify(`Đã gán khách hàng ${c.name} (${c.tier})`, true);
+    notify(`Đã gán ${c.isWalkIn ? "khách vãng lai" : "khách hàng"} ${c.name}`, true);
   };
 
   // Load O2O Set
@@ -840,7 +877,7 @@ export function PosTerminal() {
         />
       </Suspense>
       {/* Top Status Bar */}
-      <header className="flex min-h-14 shrink-0 flex-wrap items-center gap-x-5 gap-y-2 border-b border-border bg-surface px-4 py-2 z-10">
+      <header className="flex min-h-14 shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-surface px-4 py-2 z-40">
         <div className="flex items-center gap-2">
           <Image
             src="/brand/logo.png"
@@ -972,10 +1009,12 @@ export function PosTerminal() {
           >
             {splitRatio}:{100 - splitRatio}
           </Button>
+        </nav>
 
+        <div className="flex items-center gap-2 shrink-0 md:ml-0">
           <StaffNotificationPopover role={user.role} />
           <RoleSwitcher />
-        </nav>
+        </div>
       </header>
 
       {/* Main Split Layout: Left Section (Products) & Right Section (Retail Bill) */}
@@ -1218,10 +1257,10 @@ export function PosTerminal() {
           {/* Assigned Customer Badge */}
           {customer && (
             <div className="flex items-center justify-between border-b border-border bg-accent-subtle px-4 py-2 text-xs">
-              <span className="flex items-center gap-1.5">
+              <span className="flex flex-wrap items-center gap-1.5">
                 <b>{customer.name}</b> · {customer.phone} ·{" "}
                 <span className="font-bold text-accent-hover">
-                  {vnLabel(customer.tier)}
+                  {customer.isWalkIn ? "Khách vãng lai" : vnLabel(customer.tier)}
                 </span>{" "}
                 ({customer.points} điểm)
               </span>
@@ -1233,6 +1272,7 @@ export function PosTerminal() {
                   setCustomerId(null);
                   setCustomer(null);
                   setBirthday(false);
+                  setUseLoyaltyPoints(false);
                   setPointRequest(0);
                 }}
                 className="h-6 w-6 text-muted-foreground hover:text-destructive"
@@ -1391,9 +1431,83 @@ export function PosTerminal() {
               </div>
             )}
 
-            {pointsUsed > 0 && (
-              <div className="text-xs font-semibold text-accent-hover">
-                Đổi {pointsUsed} điểm tích lũy · −{vnd(pointsUsed * 100)}
+            {customer && (
+              <div className="rounded-lg border border-border bg-surface-muted/50 px-3 py-2 text-xs space-y-2">
+                <label
+                  className={`flex items-center justify-between gap-2 ${
+                    maxBalancePts >= 10 ? "cursor-pointer" : "cursor-not-allowed opacity-60"
+                  }`}
+                >
+                  <span className="flex items-center gap-2 font-semibold text-foreground">
+                    <Checkbox
+                      checked={useLoyaltyPoints && maxBalancePts >= 10}
+                      disabled={maxBalancePts < 10}
+                      onCheckedChange={(v) => {
+                        const checked = v === true;
+                        setUseLoyaltyPoints(checked);
+                        setPointRequest(0);
+                      }}
+                    />
+                    <span>
+                      Đổi điểm tích lũy{" "}
+                      <span className="font-mono text-accent-hover">
+                        ({customer.points}đ có sẵn)
+                      </span>
+                    </span>
+                  </span>
+                  {pointsUsed > 0 && (
+                    <span className="font-mono font-bold text-destructive">
+                      −{vnd(pointsUsed * 100)}
+                    </span>
+                  )}
+                </label>
+                {maxBalancePts < 10 ? (
+                  <p className="text-[11px] text-muted-foreground">
+                    Cần tối thiểu 10 điểm (1.000đ) để đổi giảm giá.
+                  </p>
+                ) : useLoyaltyPoints && don.length > 0 && maxOrderPts >= 10 ? (
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <span className="text-[11px] text-muted-foreground">
+                      Đang đổi <b className="font-mono text-foreground">{pointsUsed}</b>/{maxOrderPts} điểm (bội số 10)
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={pointsUsed <= 10}
+                        onClick={() => setPointRequest(Math.max(10, pointsUsed - 10))}
+                        className="h-6 px-2 font-mono text-[11px]"
+                      >
+                        −10
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={pointsUsed >= maxOrderPts}
+                        onClick={() => setPointRequest(Math.min(maxOrderPts, pointsUsed + 10))}
+                        className="h-6 px-2 font-mono text-[11px]"
+                      >
+                        +10
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={pointsUsed === maxOrderPts}
+                        onClick={() => setPointRequest(0)}
+                        className="h-6 px-1.5 text-[11px] text-accent-hover"
+                      >
+                        Tối đa
+                      </Button>
+                    </div>
+                  </div>
+                ) : useLoyaltyPoints && don.length === 0 ? (
+                  <p className="text-[11px] text-muted-foreground">
+                    Sẽ tự động khấu trừ tối đa {maxBalancePts} điểm ({vnd(maxBalancePts * 100)}) ngay khi thêm sản phẩm.
+                  </p>
+                ) : null}
               </div>
             )}
 

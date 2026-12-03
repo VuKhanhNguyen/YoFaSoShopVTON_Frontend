@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -10,7 +10,7 @@ import {
   Text,
   View,
 } from "react-native";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
 import { File as ExpoFile } from "expo-file-system";
 import { Ionicons } from "@expo/vector-icons";
@@ -45,6 +45,45 @@ export const Account = memo(function Account() {
   const [avatarError, setAvatarError] = useState(false);
   const [voucherSheetOpen, setVoucherSheetOpen] = useState(false);
   const [voucherTab, setVoucherTab] = useState<"ALL" | "READY" | "USED">("ALL");
+  const [loyaltySheetOpen, setLoyaltySheetOpen] = useState(false);
+  const [loyaltyHistory, setLoyaltyHistory] = useState<Array<{
+    id?: string;
+    orderId?: string | null;
+    type?: string;
+    typeLabel?: string;
+    delta?: number;
+    balanceAfter?: number;
+    note?: string | null;
+    createdAt?: string | null;
+  }>>([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+
+  const { reloadIfStale: reloadOrdersIfStale } = ordersState;
+  useFocusEffect(
+    useCallback(() => {
+      if (!user) return;
+      reloadOrdersIfStale(15000);
+      void api<User>("/me", "GET")
+        .then((fresh) => {
+          if (fresh?.userId) setUser(fresh);
+        })
+        .catch(() => {});
+    }, [user?.userId, setUser, reloadOrdersIfStale]),
+  );
+
+  const openLoyaltyHistory = useCallback(async () => {
+    setLoyaltySheetOpen(true);
+    setLoadingHistory(true);
+    try {
+      const res = await api<any>("/me/loyalty-history?page=0&size=50");
+      const list = Array.isArray(res) ? res : Array.isArray(res?.items) ? res.items : [];
+      setLoyaltyHistory(list);
+    } catch {
+      setLoyaltyHistory([]);
+    } finally {
+      setLoadingHistory(false);
+    }
+  }, []);
 
   const orders = useMemo(() => ordersState.data || [], [ordersState.data]);
 
@@ -322,7 +361,10 @@ export const Account = memo(function Account() {
             {/* VIP Card for Logged In User */}
             {(() => {
               const tier = getMembershipVisual(user.membership, user.membershipLabel);
-              const progress = getMembershipProgress(user.loyaltyPoints, user.membership);
+              const spendablePts = Number(user.loyaltyPoints || 0);
+              const tierPts = Number(user.tierPoints ?? spendablePts);
+              const convertiblePts = Math.floor(Math.min(500, spendablePts) / 10) * 10;
+              const progress = getMembershipProgress(tierPts, user.membership);
               return (
                 <View style={st.vipCard}>
                   <View style={st.vipDashedBorder} pointerEvents="none" />
@@ -341,12 +383,14 @@ export const Account = memo(function Account() {
 
                   <View style={st.pointsBlock}>
                     <Text style={st.pointsNumber}>
-                      {Number(user.loyaltyPoints || 0).toLocaleString("vi-VN")}
+                      {spendablePts.toLocaleString("vi-VN")}
                     </Text>
-                    <Text style={st.pointsLabel}>Điểm thưởng tích lũy</Text>
+                    <Text style={st.pointsLabel}>Điểm thưởng khả dụng</Text>
                   </View>
                   <Text style={st.pointsEquivText}>
-                    ≈ {(Number(user.loyaltyPoints || 0) * 100).toLocaleString("vi-VN")}đ giảm giá trực tiếp
+                    {convertiblePts >= 10
+                      ? `Đổi tối đa ${convertiblePts} điểm = ${(convertiblePts * 100).toLocaleString("vi-VN")}đ/đơn (bội số 10 điểm)`
+                      : "Quy đổi bội số 10 điểm = 1.000đ (tối đa 500 điểm/đơn)"}
                   </Text>
 
                   <AnimatedProgressBar
@@ -359,7 +403,7 @@ export const Account = memo(function Account() {
                   />
                   <View style={st.tierProgressLabelsRow}>
                     <Text style={st.tierProgressLeft}>
-                      {Number(user.loyaltyPoints || 0).toLocaleString("vi-VN")} điểm
+                      Điểm xét hạng: {tierPts.toLocaleString("vi-VN")} điểm
                     </Text>
                     <Text style={st.tierProgressRight}>{progress.nextHint}</Text>
                   </View>
@@ -435,8 +479,8 @@ export const Account = memo(function Account() {
                   {
                     icon: "sparkles-outline" as const,
                     title: "Lịch sử Điểm thưởng & Đổi quà",
-                    sub: "Xem lịch sử cộng điểm và đổi voucher",
-                    action: showSoon,
+                    sub: "Sổ cái tích điểm, đổi giảm giá và hoàn điểm",
+                    action: () => void openLoyaltyHistory(),
                   },
                 ].map((m, i) => (
                   <ScalePressable key={i} activeScale={0.98} onPress={m.action} style={[st.menuRow, i > 0 && st.menuRowDivider]}>
@@ -798,6 +842,105 @@ export const Account = memo(function Account() {
               </View>
             );
           })}
+        </ScrollView>
+      </Sheet>
+
+      {/* Loyalty History Sheet (GET /api/v1/me/loyalty-history) */}
+      <Sheet
+        visible={loyaltySheetOpen}
+        onClose={() => setLoyaltySheetOpen(false)}
+        title="Lịch sử Điểm thưởng"
+      >
+        <ScrollView style={{ maxHeight: 440 }} contentContainerStyle={{ gap: 10, paddingBottom: 16 }}>
+          {loadingHistory ? (
+            <View style={{ paddingVertical: 28, alignItems: "center", gap: 8 }}>
+              <ActivityIndicator color={Colors.champagneDeep} />
+              <Text style={{ fontSize: 12, fontFamily: "Jakarta", color: Colors.textMuted }}>
+                Đang tải sổ cái điểm thưởng…
+              </Text>
+            </View>
+          ) : loyaltyHistory.length === 0 ? (
+            <View style={{ paddingVertical: 28, alignItems: "center", gap: 6 }}>
+              <Ionicons name="sparkles-outline" size={28} color={Colors.champagneDeep} />
+              <Text style={{ fontSize: 13, fontFamily: "JakartaSemiBold", color: Colors.primary }}>
+                Chưa có giao dịch điểm thưởng
+              </Text>
+              <Text style={{ fontSize: 12, fontFamily: "Jakarta", color: Colors.textMuted, textAlign: "center" }}>
+                Mua sắm mỗi 10.000đ nhận 1 điểm · Đổi bội số 10 điểm = 1.000đ giảm trực tiếp vào đơn hàng.
+              </Text>
+            </View>
+          ) : (
+            loyaltyHistory.map((row, idx) => {
+              const delta = Number(row.delta ?? 0);
+              const isPositive = delta >= 0;
+              const typeMap: Record<string, string> = {
+                CONG_MUA_HANG: "Tích điểm mua hàng",
+                DOI_GIAM_GIA: "Đổi điểm giảm giá",
+                HOAN_DOI_DIEM: "Hoàn điểm đã đổi",
+                THU_HOI_CONG_DIEM: "Thu hồi điểm đã cộng",
+              };
+              const label = row.typeLabel || (row.type ? typeMap[row.type] : "") || "Biến động điểm";
+              const formattedDate = row.createdAt
+                ? new Date(String(row.createdAt).replace(" ", "T")).toLocaleString("vi-VN")
+                : "";
+              return (
+                <View
+                  key={row.id || `lh-${idx}`}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 10,
+                    padding: 12,
+                    borderRadius: Radii.md,
+                    borderWidth: 1,
+                    borderColor: Colors.borderHairline,
+                    backgroundColor: Colors.surface,
+                  }}
+                >
+                  <View
+                    style={{
+                      width: 34,
+                      height: 34,
+                      borderRadius: 17,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      backgroundColor: isPositive ? "#ECFDF5" : "#FEF2F2",
+                    }}
+                  >
+                    <Ionicons
+                      name={isPositive ? "arrow-up-circle" : "arrow-down-circle"}
+                      size={18}
+                      color={isPositive ? Colors.statusSuccess : Colors.statusDanger}
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 13, fontFamily: "JakartaSemiBold", color: Colors.primary }}>
+                      {label}
+                    </Text>
+                    {!!(row.note || row.orderId) && (
+                      <Text style={{ fontSize: 11.5, fontFamily: "Jakarta", color: Colors.textSecondary, marginTop: 2 }}>
+                        {row.note || `Đơn hàng #${row.orderId}`}
+                      </Text>
+                    )}
+                    <Text style={{ fontSize: 10.5, fontFamily: "Jakarta", color: Colors.textMuted, marginTop: 2 }}>
+                      {formattedDate}
+                      {row.balanceAfter !== undefined ? ` · Số dư: ${Number(row.balanceAfter).toLocaleString("vi-VN")} điểm` : ""}
+                    </Text>
+                  </View>
+                  <Text
+                    style={{
+                      fontSize: 14,
+                      fontFamily: "Mono",
+                      fontWeight: "700",
+                      color: isPositive ? Colors.statusSuccess : Colors.statusDanger,
+                    }}
+                  >
+                    {isPositive ? `+${delta}` : String(delta)}
+                  </Text>
+                </View>
+              );
+            })
+          )}
         </ScrollView>
       </Sheet>
 

@@ -3,17 +3,30 @@ import { NextRequest, NextResponse } from "next/server";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-const BASE = (
-  process.env.BACKEND_API_BASE_URL ||
-  process.env.NEXT_PUBLIC_API_BASE_URL ||
-  "http://localhost:8080/api/v1"
-).replace(/\/$/, "");
+function backendBase() {
+  return (
+    process.env.BACKEND_API_BASE_URL ||
+    process.env.BACKEND_INTERNAL_URL ||
+    process.env.NEXT_PUBLIC_API_BASE_URL ||
+    "http://localhost:8080/api/v1"
+  ).replace(/\/$/, "");
+}
+
+function isSecureCookie(request: NextRequest) {
+  if (process.env.COOKIE_SECURE === "true") return true;
+  if (process.env.COOKIE_SECURE === "false") return false;
+  const forwardedProto = request.headers
+    .get("x-forwarded-proto")
+    ?.split(",")[0]
+    .trim();
+  return forwardedProto === "https" || request.nextUrl.protocol === "https:";
+}
 
 type TokenPair = { accessToken: string; refreshToken: string; user: unknown };
 
 async function renewAccess(refreshToken: string): Promise<TokenPair | null> {
   try {
-    const res = await fetch(`${BASE}/auth/refresh`, {
+    const res = await fetch(`${backendBase()}/auth/refresh`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ refreshToken }),
@@ -41,7 +54,7 @@ export async function GET(request: NextRequest) {
   }
 
   const connect = (token?: string) =>
-    fetch(`${BASE}/notifications/stream`, {
+    fetch(`${backendBase()}/notifications/stream`, {
       method: "GET",
       headers: {
         Accept: "text/event-stream",
@@ -82,7 +95,7 @@ export async function GET(request: NextRequest) {
     if (renewed) {
       const options = {
         httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
+        secure: isSecureCookie(request),
         sameSite: "lax" as const,
         path: "/",
       };

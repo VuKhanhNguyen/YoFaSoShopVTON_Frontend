@@ -10,7 +10,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { Ionicons } from "@expo/vector-icons";
-import { api, publicUrl } from "@/lib/api";
+import { addOneToCart, api, publicUrl } from "@/lib/api";
 import { formatVND } from "@/lib/catalog-data";
 import { useResource } from "@/hooks/use-resource";
 import type { Page, Product, Row } from "@/lib/models";
@@ -555,17 +555,14 @@ export function OutfitScoring({
                         disabled={busy}
                         onPress={() =>
                           void task(async () => {
-                            await api("/cart/items", "PUT", {
-                              variantId: r.variantId,
-                              quantity: 1,
-                            });
+                            const res = await addOneToCart(String(r.variantId));
                             if (r.recommendationId) {
                               markLocalStatus(r.recommendationId, "DA_THEM_GIO_HANG");
                               await api(`/scoring/recommendations/${r.recommendationId}/interaction`, "PATCH", {
                                 status: "DA_THEM_GIO_HANG",
                               }).catch(() => {});
                             }
-                            Alert.alert("Đã thêm", `${r.name} đã vào túi đồ của bạn.`);
+                            Alert.alert("Đã thêm", `${r.name} đã vào túi đồ của bạn (SL: ${res.quantity}).`);
                           })
                         }
                       >

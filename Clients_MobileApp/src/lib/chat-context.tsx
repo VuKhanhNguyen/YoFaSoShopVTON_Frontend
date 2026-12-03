@@ -13,11 +13,17 @@ import { useSession } from "./session";
 
 export type ChatChannel = "TRO_LY_AI" | "CHU_SHOP";
 
+export interface ChatOrigin {
+  x: number;
+  y: number;
+}
+
 export interface OpenChatOptions {
   channel?: ChatChannel;
   prefill?: string;
   orderId?: string;
   vtonSessionId?: string;
+  origin?: ChatOrigin;
 }
 
 interface ChatContextValue {
@@ -26,6 +32,8 @@ interface ChatContextValue {
   setChannel: (ch: ChatChannel) => void;
   openChat: (opts?: OpenChatOptions) => void;
   closeChat: () => void;
+  origin: ChatOrigin | null;
+  setBubbleOrigin: (origin: ChatOrigin) => void;
   aiSessionId: string;
   resetAiSession: () => void;
   prefill: string;
@@ -48,6 +56,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const { user } = useSession();
   const userId = user?.userId ?? null;
   const [isOpen, setIsOpen] = useState(false);
+  const [origin, setOrigin] = useState<ChatOrigin | null>(null);
   const [channel, setChannel] = useState<ChatChannel>("TRO_LY_AI");
   const [guestSessionId, setGuestSessionId] = useState<string>(() => makeSessionId("guest"));
   const [userSessionOverride, setUserSessionOverride] = useState<{
@@ -117,11 +126,16 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     };
   }, [userId]);
 
+  const setBubbleOrigin = useCallback((next: ChatOrigin) => {
+    setOrigin(next);
+  }, []);
+
   const openChat = useCallback((opts?: OpenChatOptions) => {
     if (opts?.channel) setChannel(opts.channel);
     if (opts?.prefill !== undefined) setPrefill(opts.prefill);
     if (opts?.orderId !== undefined) setAttachedOrderId(opts.orderId || null);
     if (opts?.vtonSessionId !== undefined) setAttachedVtonSessionId(opts.vtonSessionId || null);
+    if (opts?.origin) setOrigin(opts.origin);
     setIsOpen(true);
   }, []);
 
@@ -157,6 +171,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       setChannel,
       openChat,
       closeChat,
+      origin,
+      setBubbleOrigin,
       aiSessionId,
       resetAiSession,
       prefill,
@@ -172,6 +188,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       channel,
       openChat,
       closeChat,
+      origin,
+      setBubbleOrigin,
       aiSessionId,
       resetAiSession,
       prefill,

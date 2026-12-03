@@ -20,7 +20,8 @@ import * as ImagePicker from "expo-image-picker";
 import * as Sharing from "expo-sharing";
 import { api, authImageSource, publicUrl } from "@/lib/api";
 import { useResource } from "@/hooks/use-resource";
-import type { Row } from "@/lib/models";
+import { useSession } from "@/lib/session";
+import type { Row, User } from "@/lib/models";
 import { Colors, Radii, Shadows } from "@/constants/theme";
 import { formatVND } from "@/lib/catalog-data";
 import { Button, Notice, Sheet } from "@/components/shop/ui";
@@ -36,6 +37,7 @@ const ORDER_STEPS: { code: string; label: string; sub?: string }[] = [
 
 export default function OrderDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const { setUser } = useSession();
   const state = useResource<Row>(`/orders/${encodeURIComponent(id)}`);
 
   const [cancelSheetVisible, setCancelSheetVisible] = useState(false);
@@ -191,7 +193,10 @@ export default function OrderDetailScreen() {
       await api(`/orders/${encodeURIComponent(id)}/cancel`, "POST");
       setCancelSheetVisible(false);
       state.reload();
-      showToast("Đã hủy đơn hàng thành công");
+      void api<User>("/me", "GET").then((fresh) => {
+        if (fresh?.userId) setUser(fresh);
+      }).catch(() => {});
+      showToast("Đã hủy đơn hàng & hoàn điểm thưởng (nếu có)");
     } catch (e: any) {
       setCancelSheetVisible(false);
       showToast(e?.message || "Không thể hủy đơn hàng");
@@ -575,26 +580,55 @@ export default function OrderDetailScreen() {
             <Text style={st.calcLabel}>Tạm tính tiền hàng</Text>
             <Text style={st.calcVal}>{formatVND(Number(o?.subtotal || 0))}</Text>
           </View>
-          <View style={st.calcRow}>
-            <Text style={st.calcLabel}>Giảm giá Voucher</Text>
-            <Text style={[st.calcVal, { color: Colors.statusSuccess }]}>
-              −{formatVND(Number(o?.discount || 0))}
-            </Text>
-          </View>
-          <View style={st.calcRow}>
-            <Text style={st.calcLabel}>Phí vận chuyển</Text>
-            <Text style={st.calcVal}>
-              {Number(o?.shippingFee || 0) > 0 ? formatVND(Number(o?.shippingFee)) : "Miễn phí"}
-            </Text>
-          </View>
-         <View style={st.calcRow}>
-            <Text style={st.calcLabel}>Hình thức thanh toán</Text>
-            <Text style={st.calcVal}>
-              {String(o?.paymentMethod || "").includes("VIETQR")
-                ? "Chuyển khoản"
-                : "Khi nhận hàng (COD)"}
-            </Text>
-          </View>
+          {(() => {
+            const totalDiscount = Number(o?.discount || 0);
+            const ptsRedeemed = Number(o?.pointsRedeemed || 0);
+            const ptsDiscount = Number(o?.pointsDiscount ?? ptsRedeemed * 100);
+            const voucherOrComboDiscount = Math.max(0, totalDiscount - ptsDiscount);
+            const pm = String(o?.paymentMethod || "");
+            const pmLabel =
+              pm === "DIEM_THUONG"
+                ? "Thanh toán bằng điểm thưởng"
+                : pm === "COD_VIETQR_KHI_NHAN"
+                ? "COD - VietQR khi nhận"
+                : pm.includes("VIETQR")
+                ? "Chuyển khoản VietQR"
+                : pm === "TIEN_MAT_TAI_QUAY"
+                ? "Tiền mặt tại quầy"
+                : "Khi nhận hàng (COD)";
+            return (
+              <>
+                {voucherOrComboDiscount > 0 || ptsDiscount === 0 ? (
+                  <View style={st.calcRow}>
+                    <Text style={st.calcLabel}>
+                      {o?.voucherCode ? `Giảm giá Voucher (${String(o.voucherCode)})` : "Giảm giá Voucher / Combo VTON"}
+                    </Text>
+                    <Text style={[st.calcVal, { color: Colors.statusSuccess }]}>
+                      −{formatVND(voucherOrComboDiscount)}
+                    </Text>
+                  </View>
+                ) : null}
+                {ptsDiscount > 0 && (
+                  <View style={st.calcRow}>
+                    <Text style={st.calcLabel}>Đổi điểm thưởng ({ptsRedeemed} điểm)</Text>
+                    <Text style={[st.calcVal, { color: Colors.statusSuccess }]}>
+                      −{formatVND(ptsDiscount)}
+                    </Text>
+                  </View>
+                )}
+                <View style={st.calcRow}>
+                  <Text style={st.calcLabel}>Phí vận chuyển</Text>
+                  <Text style={st.calcVal}>
+                    {Number(o?.shippingFee || 0) > 0 ? formatVND(Number(o?.shippingFee)) : "Miễn phí"}
+                  </Text>
+                </View>
+                <View style={st.calcRow}>
+                  <Text style={st.calcLabel}>Hình thức thanh toán</Text>
+                  <Text style={st.calcVal}>{pmLabel}</Text>
+                </View>
+              </>
+            );
+          })()}
           <View style={st.calcRow}>
             <Text style={st.calcLabel}>Trạng thái thanh toán</Text>
             <Text

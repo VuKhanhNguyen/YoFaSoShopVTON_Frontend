@@ -63,7 +63,7 @@
         {
           "icon": "./assets/brand/app-icon.png",
           "color": "#C9A227",
-          "defaultChannel": "default",
+          "defaultChannel": "default_v2",
           "enableRemoteNotifications": true
         }
       ],

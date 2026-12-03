@@ -7,10 +7,12 @@ export type User = {
   email?: string | null;
   phone?: string | null;
   dateOfBirth?: string;
+  birthday?: string | null;
   gender?: "NAM" | "NU" | "KHAC" | string;
   roles: string[];
   linkedProviders?: string[];
   loyaltyPoints: number;
+  tierPoints?: number;
   membership: string;
   membershipLabel?: string;
   avatarUrl?: string | null;

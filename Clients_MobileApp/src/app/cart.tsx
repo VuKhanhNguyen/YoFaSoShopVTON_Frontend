@@ -11,7 +11,7 @@ import {
 } from "react-native";
 import { router, Stack, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import { api, publicUrl } from "@/lib/api";
+import { api, ApiError, publicUrl } from "@/lib/api";
 import { useResource } from "@/hooks/use-resource";
 import { useSession } from "@/lib/session";
 import type { Row } from "@/lib/models";
@@ -29,6 +29,9 @@ interface LocalCartItem {
   unitPrice: number;
   quantity: number;
   stock: number;
+  variantStatus?: string;
+  productStatus?: string;
+  unavailable: boolean;
   image: any;
 }
 
@@ -78,8 +81,30 @@ export default function CartScreen() {
   const [quoting, setQuoting] = useState(false);
 
   const [paymentMethod, setPaymentMethod] = useState<"COD" | "VIETQR">("COD");
-  const [toast, setToast] = useState("");
+  const [toast, setToast] = useState<{ message: string; tone: "success" | "info" | "warning" | "error" }>({
+    message: "",
+    tone: "success",
+  });
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [busyIds, setBusyIds] = useState<Record<string, boolean>>({});
   const [refreshing, setRefreshing] = useState(false);
+
+  const showToast = useCallback(
+    (message: string, tone: "success" | "info" | "warning" | "error" = "success", duration = 2200) => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      setToast({ message, tone });
+      toastTimerRef.current = setTimeout(() => {
+        setToast((prev) => ({ ...prev, message: "" }));
+      }, duration);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   // Sync voucher from router params if explicitly passed
   useEffect(() => {
@@ -140,29 +165,42 @@ export default function CartScreen() {
   const rawCart = user ? state.data || [] : localCart;
   const cartItems: LocalCartItem[] = useMemo(
     () =>
-      rawCart.map((r: any) => ({
-        variantId: String(r.variantId),
-        name: String(r.productName || r.name || r.productId || "Sản phẩm YoFaSo"),
-        colorName: String(r.colorName || "Tiêu chuẩn"),
-        size: String(r.size || "M"),
-        unitPrice: Number(r.unitPrice || 0),
-        quantity: Number(r.quantity || 1),
-        stock: r.stock !== undefined && r.stock !== null ? Number(r.stock) : 99,
-        image: r.coverUrl ? publicUrl(r.coverUrl) : r.image ?? null,
-      })),
+      rawCart.map((r: any) => {
+        const variantStatus = r.variantStatus ? String(r.variantStatus) : undefined;
+        const productStatus = r.productStatus ? String(r.productStatus) : undefined;
+        const unavailable =
+          Boolean(r.unavailable) ||
+          (Boolean(variantStatus) && variantStatus !== "DANG_BAN") ||
+          (Boolean(productStatus) && productStatus !== "DANG_KINH_DOANH");
+        return {
+          variantId: String(r.variantId),
+          name: String(r.productName || r.name || r.productId || "Sản phẩm YoFaSo"),
+          colorName: String(r.colorName || "Tiêu chuẩn"),
+          size: String(r.size || "M"),
+          unitPrice: Number(r.unitPrice || 0),
+          quantity: Number(r.quantity || 1),
+          stock: r.stock !== undefined && r.stock !== null ? Number(r.stock) : 99,
+          variantStatus,
+          productStatus,
+          unavailable,
+          image: r.coverUrl ? publicUrl(r.coverUrl) : r.image ?? null,
+        };
+      }),
     [rawCart]
   );
 
   // Sync checkbox selection: auto-select newly appeared in-stock items & remove deleted/out-of-stock ones
   useEffect(() => {
-    const inStockIds = new Set(cartItems.filter((i) => i.stock > 0).map((i) => i.variantId));
+    const inStockIds = new Set(
+      cartItems.filter((i) => i.stock > 0 && !i.unavailable).map((i) => i.variantId),
+    );
     setSelectedIds((prev) => {
       const kept = prev.filter((id) => inStockIds.has(id));
       const newlyAdded: string[] = [];
       for (const item of cartItems) {
         if (!knownIdsRef.current.has(item.variantId)) {
           knownIdsRef.current.add(item.variantId);
-          if (item.stock > 0 && !kept.includes(item.variantId)) {
+          if (item.stock > 0 && !item.unavailable && !kept.includes(item.variantId)) {
             newlyAdded.push(item.variantId);
           }
         }
@@ -177,16 +215,27 @@ export default function CartScreen() {
     });
   }, [cartItems]);
 
-  const inStockItems = useMemo(() => cartItems.filter((i) => i.stock > 0), [cartItems]);
+  const inStockItems = useMemo(
+    () => cartItems.filter((i) => i.stock > 0 && !i.unavailable),
+    [cartItems],
+  );
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const selectedItems = useMemo(
-    () => cartItems.filter((i) => selectedSet.has(i.variantId) && i.stock > 0),
+    () => cartItems.filter((i) => selectedSet.has(i.variantId) && i.stock > 0 && !i.unavailable),
     [cartItems, selectedSet]
+  );
+  const hasSelectedStockIssue = useMemo(
+    () =>
+      selectedItems.some((i) => {
+        const maxQty = Math.min(99, Math.max(0, i.stock));
+        return i.unavailable || maxQty <= 0 || i.quantity > maxQty;
+      }),
+    [selectedItems],
   );
   const allSelected = inStockItems.length > 0 && selectedItems.length === inStockItems.length;
 
-  const toggleItem = (variantId: string, stock: number) => {
-    if (stock <= 0) return;
+  const toggleItem = (variantId: string, outOfStock: boolean) => {
+    if (outOfStock) return;
     setSelectedIds((prev) =>
       prev.includes(variantId) ? prev.filter((id) => id !== variantId) : [...prev, variantId]
     );
@@ -254,34 +303,86 @@ export default function CartScreen() {
   const comboVariantSet = useMemo(() => new Set(quote?.comboVariantIds || []), [quote?.comboVariantIds]);
   const discountDetails = quote?.discountDetails || [];
 
-  const updateQuantity = async (variantId: string, newQty: number) => {
-    if (newQty < 1) {
-      if (user) {
-        await api(`/cart/items/${variantId}`, "DELETE").catch(() => {});
-        state.reload();
-      } else {
-        setLocalCart((prev) => prev.filter((i) => i.variantId !== variantId));
+  const updateQuantity = async (item: LocalCartItem, requestedQty: number) => {
+    const { variantId } = item;
+    if (busyIds[variantId]) return;
+    const maxQty = Math.min(99, Math.max(0, item.stock));
+
+    if (requestedQty < 1) {
+      setBusyIds((prev) => ({ ...prev, [variantId]: true }));
+      try {
+        if (user) {
+          await api(`/cart/items/${encodeURIComponent(variantId)}`, "DELETE");
+          state.reload();
+        } else {
+          setLocalCart((prev) => prev.filter((i) => i.variantId !== variantId));
+        }
+        setSelectedIds((prev) => prev.filter((id) => id !== variantId));
+        showToast("Đã xóa sản phẩm khỏi túi đồ", "info", 1800);
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : "Không thể xóa sản phẩm khỏi túi đồ.",
+          "error",
+        );
+        if (user) state.reload();
+      } finally {
+        setBusyIds((prev) => ({ ...prev, [variantId]: false }));
       }
-      setSelectedIds((prev) => prev.filter((id) => id !== variantId));
-      setToast("Đã xóa sản phẩm khỏi túi đồ");
-      setTimeout(() => setToast(""), 1800);
       return;
     }
 
-    if (user) {
-      await api("/cart/items", "PUT", { variantId, quantity: newQty }).catch(() => {});
-      state.reload();
-    } else {
-      setLocalCart((prev) =>
-        prev.map((i) => (i.variantId === variantId ? { ...i, quantity: newQty } : i))
-      );
+    if (item.unavailable || maxQty <= 0) {
+      showToast("Sản phẩm hiện đã hết hàng hoặc ngừng kinh doanh.", "warning");
+      return;
+    }
+
+    const clampedQty = Math.min(maxQty, requestedQty);
+    if (requestedQty > maxQty) {
+      showToast(`Chỉ còn tối đa ${maxQty} sản phẩm trong kho.`, "warning");
+      if (item.quantity >= maxQty) return;
+    }
+
+    setBusyIds((prev) => ({ ...prev, [variantId]: true }));
+    try {
+      if (user) {
+        await api<Row[]>("/cart/items", "PUT", { variantId, quantity: clampedQty });
+        state.reload();
+      } else {
+        setLocalCart((prev) =>
+          prev.map((i) => (i.variantId === variantId ? { ...i, quantity: clampedQty } : i)),
+        );
+      }
+    } catch (err) {
+      if (err instanceof ApiError && (err.code === "STOCK_INSUFFICIENT" || err.code === "PRODUCT_UNAVAILABLE")) {
+        const avail = err.details?.availableStock;
+        showToast(
+          typeof avail === "number"
+            ? avail <= 0
+              ? "Sản phẩm vừa hết hàng trong kho."
+              : `Tồn kho vừa thay đổi — chỉ còn ${avail} sản phẩm.`
+            : err.message,
+          "warning",
+          2800,
+        );
+      } else {
+        showToast(
+          err instanceof Error ? err.message : "Không thể cập nhật số lượng.",
+          "error",
+        );
+      }
+      if (user) state.reload();
+    } finally {
+      setBusyIds((prev) => ({ ...prev, [variantId]: false }));
     }
   };
 
   const handleCheckout = () => {
     if (selectedItems.length === 0) {
-      setToast("Vui lòng chọn ít nhất 1 sản phẩm để thanh toán");
-      setTimeout(() => setToast(""), 2000);
+      showToast("Vui lòng chọn ít nhất 1 sản phẩm để thanh toán", "warning", 2000);
+      return;
+    }
+    if (hasSelectedStockIssue) {
+      showToast("Có sản phẩm vượt tồn kho hiện tại. Vui lòng điều chỉnh số lượng trước khi đặt hàng.", "warning", 2600);
       return;
     }
     const validVoucher = voucherApplied && voucherCode && !quote?.voucherWarning ? voucherCode : undefined;
@@ -365,9 +466,15 @@ export default function CartScreen() {
           {/* Cart Items List */}
           <View style={st.itemsList}>
             {cartItems.map((item) => {
-              const outOfStock = item.stock <= 0;
+              const maxQty = Math.min(99, Math.max(0, item.stock));
+              const outOfStock = item.stock <= 0 || item.unavailable;
+              const exceedsStock = !outOfStock && item.quantity > maxQty;
+              const atMaxStock = !outOfStock && item.quantity >= maxQty;
+              const isBusy = Boolean(busyIds[item.variantId]);
+              const plusDisabled = atMaxStock || outOfStock || isBusy;
               const checked = !outOfStock && selectedSet.has(item.variantId);
               const isComboItem = comboVariantSet.has(item.variantId);
+              const nextMinusQty = item.quantity > maxQty ? maxQty : item.quantity - 1;
               return (
               <View
                 key={item.variantId}
@@ -375,10 +482,11 @@ export default function CartScreen() {
                   st.itemCard,
                   !checked && !outOfStock && { opacity: 0.72 },
                   outOfStock && { opacity: 0.55 },
+                  exceedsStock && { borderColor: Colors.statusWarning },
                 ]}
               >
                 <Pressable
-                  onPress={() => toggleItem(item.variantId, item.stock)}
+                  onPress={() => toggleItem(item.variantId, outOfStock)}
                   disabled={outOfStock}
                   hitSlop={8}
                   accessibilityRole="checkbox"
@@ -421,7 +529,14 @@ export default function CartScreen() {
                     )}
                     {outOfStock && (
                       <View style={st.outOfStockPill}>
-                        <Text style={st.outOfStockText}>Hết hàng</Text>
+                        <Text style={st.outOfStockText}>
+                          {item.unavailable && item.stock > 0 ? "Ngừng bán" : "Hết hàng"}
+                        </Text>
+                      </View>
+                    )}
+                    {exceedsStock && (
+                      <View style={st.exceedsStockPill}>
+                        <Text style={st.exceedsStockText}>Chỉ còn {item.stock} sản phẩm</Text>
                       </View>
                     )}
                   </View>
@@ -432,22 +547,50 @@ export default function CartScreen() {
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel="Giảm số lượng"
-                        onPress={() => updateQuantity(item.variantId, item.quantity - 1)}
-                        style={st.stepBtn}
+                        accessibilityState={{ disabled: isBusy }}
+                        disabled={isBusy}
+                        onPress={() => void updateQuantity(item, nextMinusQty)}
+                        style={[st.stepBtn, isBusy && { opacity: 0.35 }]}
                       >
-                        <Ionicons name="remove" size={14} color={Colors.primary} />
+                        <Ionicons
+                          name="remove"
+                          size={14}
+                          color={isBusy ? Colors.textMuted : Colors.primary}
+                        />
                       </Pressable>
                       <Text style={st.stepQtyText}>{item.quantity}</Text>
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel="Tăng số lượng"
-                        onPress={() => updateQuantity(item.variantId, item.quantity + 1)}
-                        style={st.stepBtn}
+                        accessibilityState={{ disabled: plusDisabled }}
+                        disabled={plusDisabled}
+                        onPress={() => void updateQuantity(item, item.quantity + 1)}
+                        style={[st.stepBtn, plusDisabled && { opacity: 0.35 }]}
                       >
-                        <Ionicons name="add" size={14} color={Colors.primary} />
+                        <Ionicons
+                          name="add"
+                          size={14}
+                          color={plusDisabled ? Colors.textMuted : Colors.primary}
+                        />
                       </Pressable>
                     </View>
                   </View>
+                  {exceedsStock ? (
+                    <View style={st.stockHintRow}>
+                      <Text style={st.stockWarnText}>
+                        Vượt tồn kho ({item.quantity}/{maxQty})
+                      </Text>
+                      <Pressable
+                        disabled={isBusy}
+                        onPress={() => void updateQuantity(item, maxQty)}
+                        style={st.adjustQtyBtn}
+                      >
+                        <Text style={st.adjustQtyBtnText}>Chỉnh về {maxQty}</Text>
+                      </Pressable>
+                    </View>
+                  ) : atMaxStock ? (
+                    <Text style={st.stockMaxText}>Đã đạt tối đa tồn kho ({maxQty})</Text>
+                  ) : null}
                 </View>
               </View>
               );
@@ -494,8 +637,7 @@ export default function CartScreen() {
                     setVoucherApplied(false);
                     setVoucherCode("");
                     setVoucherDraft("");
-                    setToast("Đã hủy chọn voucher");
-                    setTimeout(() => setToast(""), 1800);
+                    showToast("Đã hủy chọn voucher", "info", 1800);
                   }}
                   hitSlop={8}
                   style={st.unselectVoucherBtn}
@@ -654,16 +796,18 @@ export default function CartScreen() {
           <ScalePressable
             accessibilityRole="button"
             accessibilityLabel="Tiến hành đặt hàng"
-            disabled={selectedItems.length === 0}
+            disabled={selectedItems.length === 0 || hasSelectedStockIssue}
             onPress={handleCheckout}
             style={[
               st.orderProceedBtn,
-              selectedItems.length === 0 && { opacity: 0.45 },
+              (selectedItems.length === 0 || hasSelectedStockIssue) && { opacity: 0.45 },
             ]}
           >
             <Text style={st.orderProceedText}>
               {selectedItems.length === 0
                 ? "CHỌN SẢN PHẨM"
+                : hasSelectedStockIssue
+                ? "CHỈNH TỒN KHO"
                 : paymentMethod === "COD"
                 ? `ĐẶT HÀNG (${selectedItems.length})`
                 : `VIETQR (${selectedItems.length})`}
@@ -698,8 +842,7 @@ export default function CartScreen() {
                   setVoucherApplied(false);
                   setVoucherCode("");
                   setVoucherSheetOpen(false);
-                  setToast("Đã hủy chọn voucher");
-                  setTimeout(() => setToast(""), 1800);
+                  showToast("Đã hủy chọn voucher", "info", 1800);
                   return;
                 }
                 const usage = isVoucherInUseOrUsed(trimmed, userOrders);
@@ -707,15 +850,13 @@ export default function CartScreen() {
                   const msg = usage.isCompleted
                     ? `Mã ${trimmed} đã dùng trong đơn #${usage.orderId}`
                     : `Mã ${trimmed} đang áp dụng trong đơn #${usage.orderId}`;
-                  setToast(msg);
-                  setTimeout(() => setToast(""), 2500);
+                  showToast(msg, "warning", 2500);
                   return;
                 }
                 setVoucherCode(trimmed);
                 setVoucherApplied(true);
                 setVoucherSheetOpen(false);
-                setToast(`Đã áp dụng mã ${trimmed}`);
-                setTimeout(() => setToast(""), 2000);
+                showToast(`Đã áp dụng mã ${trimmed}`, "success", 2000);
               }}
               style={{ minHeight: 46, paddingHorizontal: 16 }}
             />
@@ -751,12 +892,13 @@ export default function CartScreen() {
                   key={code}
                   onPress={() => {
                     if (isBlocked) {
-                      setToast(
+                      showToast(
                         usage.isCompleted
                           ? `Mã ${code} đã dùng trong đơn #${usage.orderId}`
-                          : `Mã ${code} đang áp dụng trong đơn #${usage.orderId}`
+                          : `Mã ${code} đang áp dụng trong đơn #${usage.orderId}`,
+                        "warning",
+                        2200,
                       );
-                      setTimeout(() => setToast(""), 2200);
                       return;
                     }
                     if (isSelected) {
@@ -764,15 +906,13 @@ export default function CartScreen() {
                       setVoucherCode("");
                       setVoucherDraft("");
                       setVoucherSheetOpen(false);
-                      setToast("Đã hủy chọn mã voucher");
-                      setTimeout(() => setToast(""), 1800);
+                      showToast("Đã hủy chọn mã voucher", "info", 1800);
                     } else {
                       setVoucherCode(code);
                       setVoucherDraft(code);
                       setVoucherApplied(true);
                       setVoucherSheetOpen(false);
-                      setToast(`Đã áp dụng mã ${code}`);
-                      setTimeout(() => setToast(""), 2000);
+                      showToast(`Đã áp dụng mã ${code}`, "success", 2000);
                     }
                   }}
                   style={[
@@ -825,7 +965,7 @@ export default function CartScreen() {
       </Sheet>
 
       {/* Toast Feedback */}
-      <AnimatedToast message={toast} tone="success" offset={96} />
+      <AnimatedToast message={toast.message} tone={toast.tone} offset={96} />
     </View>
   );
 }
@@ -962,6 +1102,50 @@ const st = StyleSheet.create({
     fontSize: 10,
     fontFamily: "JakartaSemiBold",
     color: Colors.statusDanger,
+  },
+  exceedsStockPill: {
+    backgroundColor: "#FEF3C7",
+    borderWidth: 1,
+    borderColor: "#F59E0B",
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: Radii.sm,
+  },
+  exceedsStockText: {
+    fontSize: 10,
+    fontFamily: "JakartaSemiBold",
+    color: "#B45309",
+  },
+  stockHintRow: {
+    marginTop: 6,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  stockWarnText: {
+    fontSize: 11,
+    fontFamily: "JakartaSemiBold",
+    color: "#B45309",
+  },
+  adjustQtyBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: Radii.sm,
+    backgroundColor: Colors.champagneSubtle,
+    borderWidth: 1,
+    borderColor: Colors.champagne,
+  },
+  adjustQtyBtnText: {
+    fontSize: 10.5,
+    fontFamily: "JakartaSemiBold",
+    color: Colors.champagneDeep,
+  },
+  stockMaxText: {
+    marginTop: 4,
+    fontSize: 10.5,
+    fontFamily: "Jakarta",
+    color: Colors.textMuted,
   },
   itemBottomRow: {
     flexDirection: "row",

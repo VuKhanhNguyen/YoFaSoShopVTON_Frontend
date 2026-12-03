@@ -73,7 +73,15 @@ export function Receipt({ order }: { order: Order }) {
         </div>
         <div className="flex justify-between">
           <dt className="text-muted-foreground">Phương thức</dt>
-          <dd>{order.method === "CASH" ? "Tiền mặt tại quầy" : order.method === "QR" ? "VietQR Napas247" : "Thẻ POS"}</dd>
+          <dd>
+            {order.method === "POINTS"
+              ? "Thanh toán bằng điểm thưởng"
+              : order.method === "CASH"
+              ? "Tiền mặt tại quầy"
+              : order.method === "QR"
+              ? "VietQR Napas247"
+              : "Thẻ POS"}
+          </dd>
         </div>
         {order.method === "CASH" && (
           <>

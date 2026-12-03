@@ -42,6 +42,8 @@ export class ApiError extends Error {
     message: string,
     public status: number,
     public fields: Record<string, string> = {},
+    public code?: string,
+    public details?: Record<string, unknown>,
   ) {
     super(message);
   }
@@ -246,6 +248,7 @@ export async function api<T>(
   }
   const result = await response.json().catch(() => ({}));
   if (!response.ok) {
+    const rawDetails = result.details && typeof result.details === "object" ? result.details : undefined;
     const details = result.details?.fields || result.details || {};
     throw new ApiError(
       result.message || "Không thực hiện được thao tác.",
@@ -260,6 +263,8 @@ export async function api<T>(
         : (Object.fromEntries(
             Object.entries(details).filter(([, v]) => typeof v === "string"),
           ) as Record<string, string>),
+      typeof result.errorCode === "string" ? result.errorCode : undefined,
+      rawDetails && !Array.isArray(rawDetails) ? (rawDetails as Record<string, unknown>) : undefined,
     );
   }
   if (method !== "GET") {
@@ -267,6 +272,28 @@ export async function api<T>(
   }
   return result as T;
 }
+export async function addOneToCart(variantId: string): Promise<{ quantity: number; stock?: number }> {
+  const rows = await api<Array<{ variantId?: string; quantity?: number; stock?: number }>>("/cart").catch(() => []);
+  const existing = Array.isArray(rows) ? rows.find((r) => String(r.variantId) === String(variantId)) : undefined;
+  const currentQty = Number(existing?.quantity || 0);
+  const knownStock = existing?.stock !== undefined && existing?.stock !== null ? Number(existing.stock) : undefined;
+  const maxQty = knownStock !== undefined ? Math.min(99, Math.max(0, knownStock)) : 99;
+  if (knownStock !== undefined && (maxQty <= 0 || currentQty >= maxQty)) {
+    throw new ApiError(
+      maxQty <= 0
+        ? "Sản phẩm hiện đã hết hàng."
+        : `Bạn đã thêm tối đa ${maxQty} sản phẩm theo tồn kho hiện có.`,
+      409,
+      {},
+      "STOCK_INSUFFICIENT",
+      { variantId, availableStock: knownStock },
+    );
+  }
+  const nextQty = Math.min(maxQty, currentQty + 1);
+  await api("/cart/items", "PUT", { variantId, quantity: nextQty });
+  return { quantity: nextQty, stock: knownStock };
+}
+
 export async function completeSession(
   tokens: Tokens,
   remember = true,

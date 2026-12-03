@@ -6,11 +6,17 @@ export type Customer = {
   phone: string;
   tier: "DONG" | "BAC" | "VANG" | "KIM_CUONG";
   points: number;
+  tierPoints?: number;
   birthday: string | null;
   birthdayUsedYear?: number | undefined;
+  birthdayEligible?: boolean;
+  isWalkIn?: boolean;
+  roles?: string[];
 };
 
 export function birthdayEligible(c: Customer, date: Date) {
+  if (c.isWalkIn) return false;
+  if (typeof c.birthdayEligible === "boolean") return c.birthdayEligible;
   if (!c.birthday || c.birthday.length < 10) return false;
   return Number(c.birthday.slice(5, 7)) === date.getMonth() + 1 && c.birthdayUsedYear !== date.getFullYear();
 }
@@ -20,11 +26,17 @@ export function isBirthday(c: Customer, date: Date) {
   return Number(c.birthday.slice(5, 7)) === date.getMonth() + 1 && Number(c.birthday.slice(8, 10)) === date.getDate();
 }
 
-export function redeemedPoints(balance: number, requested: number, payable: number) {
-  return Math.max(0, Math.min(500, Math.floor(balance), Math.floor(requested), Math.floor(payable / 100)));
+export function maxRedeemableByBalance(balance: number) {
+  const raw = Math.max(0, Math.min(500, Math.floor(balance)));
+  return Math.floor(raw / 10) * 10;
 }
 
-export const birthdayDiscount = (total: number) => Math.round(total * 0.15);
+export function redeemedPoints(balance: number, requested: number, payable: number) {
+  const raw = Math.max(0, Math.min(500, Math.floor(balance), Math.floor(requested), Math.floor(payable / 100)));
+  return Math.floor(raw / 10) * 10;
+}
+
+export const birthdayDiscount = (total: number) => Math.min(150000, Math.round(total * 0.15));
 export const cashChange = (due: number, tendered: number) => Math.max(0, tendered - due);
 export const DENOMINATIONS = [500000, 200000, 100000, 50000, 20000, 10000, 5000, 2000, 1000] as const;
 export const countCash = (counts: Record<number, number>) =>
@@ -34,7 +46,7 @@ export const shiftVariance = (counts: Record<number, number>, opening: number, c
 export const canReturn = (created: string, now: Date) =>
   now.getTime() >= new Date(created).getTime() && now.getTime() - new Date(created).getTime() <= 7 * 86400000;
 
-export type Method = "CASH" | "QR" | "CARD";
+export type Method = "CASH" | "QR" | "CARD" | "POINTS";
 
 export type DiscountDetail = {
   type?: string;

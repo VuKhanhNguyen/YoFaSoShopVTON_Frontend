@@ -1075,6 +1075,10 @@ export function Governance({
                               Từ chối
                             </Button>
                           </div>
+                        ) : cs.status === "TU_CHOI" ? (
+                          <span className="text-xs text-rose-700">
+                            {cs.rejectReason ? `Từ chối: ${cs.rejectReason}` : "Đã từ chối"}
+                          </span>
                         ) : (
                           <span className="font-mono text-xs text-muted-foreground">
                             {cs.shiftId ? `Ca ${cs.shiftId}` : "Đã đối soát"}

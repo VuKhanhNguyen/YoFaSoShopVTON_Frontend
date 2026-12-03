@@ -384,7 +384,7 @@ function RouteView({
                       s.soTienThuHo > 0 ? (
                         <span className="rounded-md bg-success-subtle px-2 py-0.5 font-mono text-xs font-bold text-success">
                           {s.collectedViaVietQr
-                            ? `VietQR tại cửa: ${vnd(s.soTienThuHo)}`
+                            ? `COD VietQR khi nhận: ${vnd(s.soTienThuHo)}`
                             : `Đã thu COD: ${vnd(s.soTienThuHo)}`}
                         </span>
                       ) : (

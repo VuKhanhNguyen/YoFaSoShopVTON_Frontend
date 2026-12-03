@@ -101,8 +101,9 @@ export function RoleSwitcher() {
           )}
         </span>
         <span className="hidden text-xs font-semibold text-foreground sm:inline">{user.name}</span>
-        <span className="inline-flex items-center gap-1 rounded-full bg-accent-subtle px-2 py-0.5 text-[10px] font-bold text-accent-hover">
-          <span aria-hidden>{acc.icon}</span> {acc.label}
+        <span className="inline-flex max-w-[132px] items-center gap-1 truncate rounded-full bg-accent-subtle px-2 py-0.5 text-[10px] font-bold text-accent-hover sm:max-w-none">
+          <span aria-hidden>{acc.icon}</span>
+          <span className="truncate">{acc.label}</span>
         </span>
       </button>
 

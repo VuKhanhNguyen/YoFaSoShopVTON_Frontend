@@ -586,10 +586,12 @@ export function Sheet({
       visible={isModalVisible}
       transparent
       animationType="none"
+      statusBarTranslucent
+      navigationBarTranslucent
       onRequestClose={handleDismiss}
     >
       <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
         style={s.modalOverlay}
       >
         {/* Animated Dim Backdrop */}

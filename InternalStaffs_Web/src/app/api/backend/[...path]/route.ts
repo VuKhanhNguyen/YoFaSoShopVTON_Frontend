@@ -1,10 +1,39 @@
 import { NextRequest, NextResponse } from "next/server";
 import contract from "@/lib/routes.json";
-const BASE = (
-  process.env.BACKEND_API_BASE_URL ||
-  process.env.NEXT_PUBLIC_API_BASE_URL ||
-  "http://localhost:8080/api/v1"
-).replace(/\/$/, "");
+function backendBase() {
+  return (
+    process.env.BACKEND_API_BASE_URL ||
+    process.env.BACKEND_INTERNAL_URL ||
+    process.env.NEXT_PUBLIC_API_BASE_URL ||
+    "http://localhost:8080/api/v1"
+  ).replace(/\/$/, "");
+}
+function isSecureCookie(request: NextRequest) {
+  if (process.env.COOKIE_SECURE === "true") return true;
+  if (process.env.COOKIE_SECURE === "false") return false;
+  const forwardedProto = request.headers
+    .get("x-forwarded-proto")
+    ?.split(",")[0]
+    .trim();
+  return forwardedProto === "https" || request.nextUrl.protocol === "https:";
+}
+function requestOrigin(request: NextRequest) {
+  const proto = (
+    request.headers.get("x-forwarded-proto") ||
+    request.nextUrl.protocol.replace(/:$/, "") ||
+    "http"
+  )
+    .split(",")[0]
+    .trim();
+  const host = (
+    request.headers.get("x-forwarded-host") ||
+    request.headers.get("host") ||
+    request.nextUrl.host
+  )
+    .split(",")[0]
+    .trim();
+  return `${proto}://${host}`;
+}
 type TokenPair = { accessToken: string; refreshToken: string; user: unknown };
 const refreshes = new Map<string, Promise<TokenPair | null>>();
 function allowed(path: string, method: string) {
@@ -18,11 +47,12 @@ function session(
   response: NextResponse,
   tokens: TokenPair | null,
   remember = false,
+  secure = false,
 ) {
   response.headers.set("Cache-Control", "no-store");
   const options = {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
+    secure,
     sameSite: "lax" as const,
     path: "/",
   };
@@ -41,7 +71,7 @@ function session(
 }
 async function renew(token: string) {
   if (!refreshes.has(token)) {
-    const promise = fetch(`${BASE}/auth/refresh`, {
+    const promise = fetch(`${backendBase()}/auth/refresh`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ refreshToken: token }),
@@ -77,14 +107,17 @@ async function handle(
       { message: "Không có thao tác này." },
       { status: 404 },
     );
+  const origin = request.headers.get("origin");
   if (
     !["GET", "HEAD"].includes(request.method) &&
-    request.headers.get("origin") !== request.nextUrl.origin
+    origin !== request.nextUrl.origin &&
+    origin !== requestOrigin(request)
   )
     return NextResponse.json(
       { message: "Nguồn yêu cầu không hợp lệ." },
       { status: 403 },
     );
+  const secure = isSecureCookie(request);
   const access = request.cookies.get("yofaso.access")?.value,
     refresh = request.cookies.get("yofaso.refresh")?.value;
   const remember = request.cookies.get("yofaso.remember")?.value === "true";
@@ -111,7 +144,7 @@ async function handle(
       tokens ? { renewed: true } : { message: "Phiên đăng nhập đã hết hạn." },
       { status: tokens ? 200 : 401 },
     );
-    session(response, tokens, remember);
+    session(response, tokens, remember, secure);
     return response;
   }
   const auth = ["/auth/login", "/auth/register"].includes(path);
@@ -129,7 +162,7 @@ async function handle(
   if (path === "/auth/logout")
     body = JSON.stringify({ refreshToken: refresh || "" });
   const call = (token?: string) =>
-    fetch(`${BASE}${path}${request.nextUrl.search}`, {
+    fetch(`${backendBase()}${path}${request.nextUrl.search}`, {
       method: request.method,
       body,
       headers: {
@@ -184,6 +217,7 @@ async function handle(
         response,
         tokens,
         request.headers.get("x-yofaso-remember") === "true",
+        secure,
       );
       return response;
     }
@@ -195,16 +229,16 @@ async function handle(
         "X-Content-Type-Options": "nosniff",
       },
     });
-    if (tokens !== undefined) session(response, tokens, remember);
+    if (tokens !== undefined) session(response, tokens, remember, secure);
     if (path === "/auth/logout" || (upstream.status === 401 && tokens === null))
-      session(response, null);
+      session(response, null, false, secure);
     return response;
   } catch {
     const response = NextResponse.json(
       { message: "Không kết nối được backend. Kiểm tra dịch vụ và thử lại." },
       { status: 502 },
     );
-    if (path === "/auth/logout") session(response, null);
+    if (path === "/auth/logout") session(response, null, false, secure);
     return response;
   }
 }

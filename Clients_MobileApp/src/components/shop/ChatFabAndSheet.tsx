@@ -3,7 +3,7 @@ import {
   ActivityIndicator,
   FlatList,
   Image,
-  KeyboardAvoidingView,
+  Keyboard,
   Modal,
   Platform,
   Pressable,
@@ -21,10 +21,14 @@ import { File as ExpoFile } from "expo-file-system";
 import { Ionicons } from "@expo/vector-icons";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
+  Easing,
+  interpolate,
   runOnJS,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withSpring,
+  withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Colors, Fonts, Radii, Shadows } from "@/constants/theme";
@@ -129,9 +133,10 @@ function formatTimeShort(raw?: string) {
  *   tự hút mượt về góc trên bên trái hoặc góc trên bên phải của FloatingGlassDock.
  */
 export const FloatingChatBubble = memo(function FloatingChatBubble() {
-  const { openChat, unreadShopCount } = useChatModal();
+  const { isOpen, openChat, setBubbleOrigin, unreadShopCount } = useChatModal();
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  const reducedMotion = useReducedMotion();
 
   const dockBottom = Math.max(insets.bottom, Platform.OS === "ios" ? 16 : 12);
   const maxY = Math.max(insets.top + 80, height - (dockBottom + DOCK_HEIGHT + DOCK_GAP));
@@ -145,16 +150,37 @@ export const FloatingChatBubble = memo(function FloatingChatBubble() {
   const startX = useSharedValue(rightX);
   const startY = useSharedValue(maxY);
   const scale = useSharedValue(1);
+  const bubbleVis = useSharedValue(1);
 
   useEffect(() => {
     const targetX = side === "left" ? leftX : rightX;
     posX.value = withSpring(targetX, SPRING_SNAPPY);
     posY.value = withSpring(maxY, SPRING_SNAPPY);
-  }, [width, height, maxY, leftX, rightX, side, posX, posY]);
+    setBubbleOrigin({ x: targetX + FAB_SIZE / 2, y: maxY + FAB_SIZE / 2 });
+  }, [width, height, maxY, leftX, rightX, side, posX, posY, setBubbleOrigin]);
 
-  const handleOpen = useCallback(() => {
-    openChat();
-  }, [openChat]);
+  useEffect(() => {
+    const target = isOpen ? 0 : 1;
+    bubbleVis.value = reducedMotion
+      ? target
+      : isOpen
+      ? withTiming(0, { duration: 150 })
+      : withSpring(1, SPRING_SNAPPY);
+  }, [isOpen, reducedMotion, bubbleVis]);
+
+  const handleOpen = useCallback(
+    (cx: number, cy: number) => {
+      openChat({ origin: { x: cx, y: cy } });
+    },
+    [openChat],
+  );
+
+  const reportOrigin = useCallback(
+    (cx: number, cy: number) => {
+      setBubbleOrigin({ x: cx, y: cy });
+    },
+    [setBubbleOrigin],
+  );
 
   const panGesture = useMemo(
     () =>
@@ -175,31 +201,34 @@ export const FloatingChatBubble = memo(function FloatingChatBubble() {
           scale.value = withSpring(1, SPRING_SNAPPY);
           const centerX = posX.value + FAB_SIZE / 2;
           const snapLeft = centerX < width / 2;
-          posX.value = withSpring(snapLeft ? leftX : rightX, SPRING_SNAPPY);
+          const snappedX = snapLeft ? leftX : rightX;
+          posX.value = withSpring(snappedX, SPRING_SNAPPY);
           // Tự đưa về đúng vị trí phía trên bên trái/phải của FloatingGlassDock
           posY.value = withSpring(maxY, SPRING_SNAPPY);
           runOnJS(setSide)(snapLeft ? "left" : "right");
+          runOnJS(reportOrigin)(snappedX + FAB_SIZE / 2, maxY + FAB_SIZE / 2);
         }),
-    [leftX, rightX, minY, maxY, width, posX, posY, startX, startY, scale],
+    [leftX, rightX, minY, maxY, width, posX, posY, startX, startY, scale, reportOrigin],
   );
 
   const tapGesture = useMemo(
     () =>
       Gesture.Tap().onEnd((_e, success) => {
         if (success) {
-          runOnJS(handleOpen)();
+          runOnJS(handleOpen)(posX.value + FAB_SIZE / 2, posY.value + FAB_SIZE / 2);
         }
       }),
-    [handleOpen],
+    [handleOpen, posX, posY],
   );
 
   const gesture = useMemo(() => Gesture.Exclusive(panGesture, tapGesture), [panGesture, tapGesture]);
 
   const animStyle = useAnimatedStyle(() => ({
+    opacity: bubbleVis.value,
     transform: [
       { translateX: posX.value },
       { translateY: posY.value },
-      { scale: scale.value },
+      { scale: scale.value * interpolate(bubbleVis.value, [0, 1], [0.55, 1]) },
     ],
   }));
 
@@ -239,6 +268,7 @@ export const ChatSheetModal = memo(function ChatSheetModal() {
     channel,
     setChannel,
     closeChat,
+    origin,
     aiSessionId,
     resetAiSession,
     prefill,
@@ -250,7 +280,12 @@ export const ChatSheetModal = memo(function ChatSheetModal() {
     setUnreadShopCount,
   } = useChatModal();
   const insets = useSafeAreaInsets();
+  const { width: winWidth, height: winHeight } = useWindowDimensions();
+  const reducedMotion = useReducedMotion();
 
+  const [mounted, setMounted] = useState(isOpen);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const [modalRootHeight, setModalRootHeight] = useState(0);
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
@@ -263,6 +298,55 @@ export const ChatSheetModal = memo(function ChatSheetModal() {
 
   const listRef = useRef<FlatList<ChatMessageItem> | null>(null);
   const shouldAutoScrollRef = useRef(true);
+  const progress = useSharedValue(isOpen ? 1 : 0);
+
+  // Hiệu ứng Thu phóng (Zoom / Morph) mượt từ chính tâm bong bóng chat
+  useEffect(() => {
+    if (isOpen) {
+      setMounted(true);
+      progress.value = reducedMotion
+        ? 1
+        : withSpring(1, { damping: 24, stiffness: 280, mass: 0.85 });
+    } else if (mounted) {
+      Keyboard.dismiss();
+      if (reducedMotion) {
+        progress.value = 0;
+        setMounted(false);
+      } else {
+        progress.value = withTiming(
+          0,
+          { duration: 210, easing: Easing.out(Easing.cubic) },
+          (finished) => {
+            if (finished) runOnJS(setMounted)(false);
+          },
+        );
+      }
+    }
+  }, [isOpen, mounted, reducedMotion, progress]);
+
+  // Lắng nghe bàn phím trực tiếp (chống lỗi co rút về 0dp trên Android 15 edge-to-edge)
+  useEffect(() => {
+    if (!mounted) {
+      setKeyboardHeight(0);
+      return;
+    }
+    const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEvent = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+    const subShow = Keyboard.addListener(showEvent, (e) => {
+      const kh = Math.max(0, e.endCoordinates?.height ?? 0);
+      setKeyboardHeight(kh);
+      setTimeout(() => {
+        listRef.current?.scrollToEnd({ animated: true });
+      }, 60);
+    });
+    const subHide = Keyboard.addListener(hideEvent, () => {
+      setKeyboardHeight(0);
+    });
+    return () => {
+      subShow.remove();
+      subHide.remove();
+    };
+  }, [mounted]);
 
   useEffect(() => {
     if (isOpen && prefill) {
@@ -624,20 +708,69 @@ export const ChatSheetModal = memo(function ChatSheetModal() {
     [aiSessionId, closeChat, handleSend],
   );
 
-  if (!isOpen) return null;
+  const osAlreadyResized =
+    Platform.OS === "android" &&
+    keyboardHeight > 0 &&
+    modalRootHeight > 0 &&
+    winHeight - modalRootHeight > keyboardHeight * 0.5;
+  const effectiveKbHeight = osAlreadyResized ? 0 : keyboardHeight;
+  const availableH = Math.max(
+    260,
+    (modalRootHeight > 0 ? modalRootHeight : winHeight) - effectiveKbHeight,
+  );
+  const topGuard = Math.max(insets.top + 16, 40);
+  const sheetHeight = Math.max(
+    260,
+    Math.min(Math.round(winHeight * 0.86), availableH - topGuard),
+  );
+
+  const originX = origin?.x ?? winWidth - EDGE_MARGIN - FAB_SIZE / 2;
+  const originY = origin?.y ?? winHeight - 140;
+  const targetCenterX = winWidth / 2;
+  const targetCenterY = Math.max(sheetHeight / 2, availableH - sheetHeight / 2);
+  const morphDx = originX - targetCenterX;
+  const morphDy = originY - targetCenterY;
+
+  const backdropAnimStyle = useAnimatedStyle(() => ({
+    opacity: progress.value,
+  }));
+
+  const sheetAnimStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(progress.value, [0, 0.25, 1], [0, 0.92, 1]),
+    transform: [
+      { translateX: interpolate(progress.value, [0, 1], [morphDx, 0]) },
+      { translateY: interpolate(progress.value, [0, 1], [morphDy, 0]) },
+      { scale: interpolate(progress.value, [0, 1], [0.14, 1]) },
+    ],
+  }));
+
+  if (!mounted) return null;
 
   return (
     <Modal
-      visible={isOpen}
+      visible={mounted}
       transparent
-      animationType="slide"
+      animationType="none"
+      statusBarTranslucent
+      navigationBarTranslucent
       onRequestClose={closeChat}
     >
-      <View style={st.modalRoot}>
-        <Pressable style={st.backdrop} onPress={closeChat} />
-        <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
-          style={[st.sheet, { paddingBottom: Math.max(insets.bottom, 20) }]}
+      <View
+        style={[st.modalRoot, { paddingBottom: effectiveKbHeight }]}
+        onLayout={(e) => {
+          const h = e.nativeEvent.layout.height;
+          if (h > 0 && Math.abs(h - modalRootHeight) > 1) setModalRootHeight(h);
+        }}
+      >
+        <Animated.View style={[st.backdrop, backdropAnimStyle]}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={closeChat} />
+        </Animated.View>
+        <Animated.View
+          style={[
+            st.sheet,
+            { height: sheetHeight },
+            sheetAnimStyle,
+          ]}
         >
           {/* Handle + Header */}
           <View style={st.handle} />
@@ -832,7 +965,12 @@ export const ChatSheetModal = memo(function ChatSheetModal() {
               )}
 
               {/* Thanh nhập tin nhắn */}
-              <View style={st.composer}>
+              <View
+                style={[
+                  st.composer,
+                  { paddingBottom: keyboardHeight > 0 ? 10 : Math.max(insets.bottom, 16) },
+                ]}
+              >
                 <ScalePressable
                   accessibilityLabel="Đính kèm ảnh"
                   disabled={uploadingImage || sending}
@@ -879,7 +1017,7 @@ export const ChatSheetModal = memo(function ChatSheetModal() {
               </View>
             </>
           )}
-        </KeyboardAvoidingView>
+        </Animated.View>
       </View>
 
       {zoomImageSource && (
@@ -978,12 +1116,12 @@ const st = StyleSheet.create({
     backgroundColor: "rgba(15, 23, 42, 0.48)",
   },
   sheet: {
-    height: "86%",
     backgroundColor: Colors.canvas,
     borderTopLeftRadius: 26,
     borderTopRightRadius: 26,
     paddingTop: 10,
     paddingHorizontal: 16,
+    overflow: "hidden",
     ...Shadows.sheet,
   },
   handle: {

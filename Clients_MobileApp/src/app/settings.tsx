@@ -66,6 +66,9 @@ function SettingsContent() {
   const [fullName, setFullName] = useState(user?.fullName || "");
   const [email, setEmail] = useState(user?.email || "");
   const [phone, setPhone] = useState(user?.phone || "");
+  const existingDob = (user?.dateOfBirth || user?.birthday || "").slice(0, 10);
+  const [birthdayInput, setBirthdayInput] = useState(existingDob);
+  const isBirthdayLocked = Boolean(existingDob);
   const [emailConfirmPassword, setEmailConfirmPassword] = useState("");
   const [gender, setGender] = useState<"NAM" | "NU" | "KHAC" | string>(user?.gender || "NU");
   const [profileMessage, setProfileMessage] = useState("");
@@ -93,6 +96,7 @@ function SettingsContent() {
         setFullName(meRes.fullName || "");
         setEmail(meRes.email || "");
         setPhone(meRes.phone || "");
+        setBirthdayInput((meRes.dateOfBirth || meRes.birthday || "").slice(0, 10));
         setGender(meRes.gender || "NU");
       }
       setLinkedAccounts(linkRes.linkedAccounts || []);
@@ -321,6 +325,22 @@ function SettingsContent() {
       return;
     }
 
+    let parsedBirthday: string | undefined;
+    if (!isBirthdayLocked && birthdayInput.trim()) {
+      const rawDob = birthdayInput.trim();
+      const dmy = rawDob.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+      const ymd = rawDob.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+      if (dmy) {
+        parsedBirthday = `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
+      } else if (ymd) {
+        parsedBirthday = `${ymd[1]}-${ymd[2].padStart(2, "0")}-${ymd[3].padStart(2, "0")}`;
+      } else {
+        setProfileError(true);
+        setProfileMessage("Ngày sinh vui lòng nhập theo định dạng DD/MM/YYYY (VD: 09/11/2004).");
+        return;
+      }
+    }
+
     setProfileBusy(true);
     setProfileError(false);
     setProfileMessage("");
@@ -330,12 +350,14 @@ function SettingsContent() {
         email: cleanEmail || undefined,
         phone: cleanPhone || undefined,
         currentPassword: isChangingExistingEmail ? emailConfirmPassword : undefined,
+        ...(!isBirthdayLocked && parsedBirthday ? { birthday: parsedBirthday } : {}),
         gender,
       });
 
       setUser(updated);
       setPhone(updated.phone || "");
       setEmail(updated.email || "");
+      setBirthdayInput((updated.dateOfBirth || updated.birthday || "").slice(0, 10));
       setEmailConfirmPassword("");
       setProfileError(false);
       setProfileMessage("Đã cập nhật thông tin cá nhân thành công.");
@@ -593,6 +615,37 @@ function SettingsContent() {
               placeholderTextColor={Colors.muted}
               keyboardType="phone-pad"
             />
+          </View>
+
+          <View style={st.inputGroup}>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+              <Text style={st.inputLabel}>Ngày sinh (ưu đãi BIRTHDAY15)</Text>
+              {isBirthdayLocked && (
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                  <Ionicons name="lock-closed" size={12} color={Colors.muted} />
+                  <Text style={{ fontSize: 11, fontFamily: "JakartaSemiBold", color: Colors.muted }}>
+                    Đã cố định
+                  </Text>
+                </View>
+              )}
+            </View>
+            <TextInput
+              style={[st.textInput, isBirthdayLocked && { opacity: 0.65, backgroundColor: Colors.surfaceMuted }]}
+              value={
+                isBirthdayLocked
+                  ? existingDob.split("-").reverse().join("/")
+                  : birthdayInput
+              }
+              onChangeText={setBirthdayInput}
+              editable={!isBirthdayLocked}
+              placeholder="DD/MM/YYYY (VD: 09/11/2004)"
+              placeholderTextColor={Colors.muted}
+            />
+            <Text style={{ fontSize: 11, fontFamily: "Jakarta", color: Colors.muted, marginTop: 4 }}>
+              {isBirthdayLocked
+                ? "Ngày sinh chỉ được cập nhật 1 lần duy nhất; vui lòng liên hệ CSKH nếu cần điều chỉnh."
+                : "Nhập ngày sinh 1 lần duy nhất để tự động nhận mã BIRTHDAY15 (-15% cả tháng sinh nhật mỗi năm)."}
+            </Text>
           </View>
 
           <View style={st.inputGroup}>

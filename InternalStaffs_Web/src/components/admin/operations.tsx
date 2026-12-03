@@ -61,6 +61,8 @@ export interface AdminCustomer {
   membership: "DONG" | "BAC" | "VANG" | "KIM_CUONG" | string;
   gender: "NAM" | "NU" | "KHAC" | string;
   status: "HOAT_DONG" | "KHOA_TAM_THOI" | string;
+  roles?: string[];
+  isWalkIn?: boolean;
 }
 
 const MEMBERSHIP_LABELS: Record<string, { label: string; tone: "neutral" | "info" | "warning" | "success" }> = {
@@ -230,6 +232,7 @@ export function AdminOperations({
   const [loadingCustomers, setLoadingCustomers] = useState(false);
   const [customerSearch, setCustomerSearch] = useState("");
   const [customerStatusFilter, setCustomerStatusFilter] = useState("ALL");
+  const [customerRoleFilter, setCustomerRoleFilter] = useState<"ALL_CUSTOMERS" | "CUSTOMER" | "WALK_IN">("ALL_CUSTOMERS");
   const [customerToToggle, setCustomerToToggle] = useState<AdminCustomer | null>(null);
   const [customerDetailModal, setCustomerDetailModal] = useState<AdminCustomer | null>(null);
   const [togglingStatus, setTogglingStatus] = useState(false);
@@ -293,10 +296,10 @@ export function AdminOperations({
   const REVIEW_PAGE_SIZE = 10;
 
   // Sync Customers from MySQL
-  const loadCustomers = async () => {
+  const loadCustomers = async (roleParam: "ALL_CUSTOMERS" | "CUSTOMER" | "WALK_IN" = customerRoleFilter) => {
     setLoadingCustomers(true);
     try {
-      const data = await api<AdminCustomer[]>("/admin/users?role=CUSTOMER");
+      const data = await api<AdminCustomer[]>(`/admin/users?role=${roleParam}`);
       if (Array.isArray(data)) {
         setCustomers(data);
       }
@@ -1583,10 +1586,35 @@ export function AdminOperations({
                 Dữ liệu cá nhân khách hàng được bảo vệ nghiêm ngặt: không hiển thị mật khẩu và không hỗ trợ sửa/xóa hồ sơ khách.
               </p>
             </div>
-            <Button variant="outline" size="sm" onClick={loadCustomers} disabled={loadingCustomers}>
+            <Button variant="outline" size="sm" onClick={() => void loadCustomers()} disabled={loadingCustomers}>
               <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${loadingCustomers ? "animate-spin" : ""}`} />
               Làm mới dữ liệu
             </Button>
+          </div>
+
+          <div className="mb-3 flex flex-wrap gap-2" role="tablist" aria-label="Phân loại nhóm khách hàng">
+            {(
+              [
+                ["ALL_CUSTOMERS", "Tất cả khách hàng"],
+                ["CUSTOMER", "Hội viên App (VT002)"],
+                ["WALK_IN", "Khách vãng lai (VT006)"],
+              ] as const
+            ).map(([roleKey, label]) => (
+              <Button
+                key={roleKey}
+                type="button"
+                size="sm"
+                variant={customerRoleFilter === roleKey ? "default" : "outline"}
+                onClick={() => {
+                  setCustomerRoleFilter(roleKey);
+                  setCustomerPage(1);
+                  void loadCustomers(roleKey);
+                }}
+                className="h-8 rounded-full px-3 text-xs font-semibold"
+              >
+                {label}
+              </Button>
+            ))}
           </div>
 
           <div className="mb-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_200px]">
@@ -1648,7 +1676,14 @@ export function AdminOperations({
                       <td className="font-mono text-xs font-bold text-accent-hover">
                         @{c.username}
                       </td>
-                      <td className="font-semibold text-foreground">{c.fullName}</td>
+                      <td className="font-semibold text-foreground">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span>{c.fullName}</span>
+                          {(c.isWalkIn || c.roles?.includes("ROLE_WALK_IN_CUSTOMER") || c.username?.startsWith("vl_")) && (
+                            <Badge tone="warning">Vãng lai</Badge>
+                          )}
+                        </div>
+                      </td>
                       <td className="font-mono text-xs">{c.phone || "—"}</td>
                       <td className="font-mono text-xs text-muted-foreground">{c.email || "—"}</td>
                       <td className="max-w-[220px] truncate text-xs" title={c.address}>

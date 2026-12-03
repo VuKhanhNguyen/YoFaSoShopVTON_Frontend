@@ -41,7 +41,7 @@ export const SUPPORT_FAQS = [
   {
     id: "loyalty",
     title: "Tích điểm hội viên & Voucher sinh nhật BIRTHDAY15",
-    body: "• Mọi đơn hàng Online & tại quầy POS đều tích điểm nâng hạng (Đồng → Bạc → Vàng → Kim cương).\n• Tài khoản mới tự động nhận voucher chào mừng VTON5 & FREESHIP.\n• Cập nhật ngày sinh trong Hồ sơ để tự động nhận voucher sinh nhật BIRTHDAY15 (giảm 15%) mỗi năm.",
+    body: "• Mọi đơn hàng Online & tại quầy POS đều tích 1 điểm cho mỗi 10.000đ thực trả; xét hạng theo tổng điểm tích lũy các đơn hoàn tất (Đồng → Bạc → Vàng → Kim cương).\n• Đổi điểm giảm giá trực tiếp theo bội số 10 điểm = 1.000đ (tối đa 500 điểm = 50.000đ/đơn).\n• Tài khoản mới tự động nhận voucher chào mừng VTON5 & FREESHIP.\n• Cập nhật ngày sinh 1 lần duy nhất trong Hồ sơ để tự động nhận voucher BIRTHDAY15 (giảm 15%, tối đa 150.000đ) dùng 1 lần trong cả tháng sinh nhật mỗi năm.",
   },
 ] as const;
 

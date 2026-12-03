@@ -8,6 +8,7 @@ import {
   RefreshControl,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -37,11 +38,18 @@ export default function CheckoutScreen() {
     selectedVariantIds?: string;
   }>();
   const [selectedAddressId, setSelectedAddressId] = useState<string>("");
+  const [useLoyaltyPoints, setUseLoyaltyPoints] = useState(false);
+  const [requestedPoints, setRequestedPoints] = useState<number>(0); // 0 = auto max multiple of 10
   const [quote, setQuote] = useState<{
     subtotal: number;
     comboDiscount: number;
     comboSessionId?: string | null;
     voucherDiscount: number;
+    pointsDiscount?: number;
+    availablePoints?: number;
+    maxRedeemablePoints?: number;
+    redeemedPoints?: number;
+    vietQrAllowed?: boolean;
     discount: number;
     shippingFee: number;
     shippingFreeReason?: string | null;
@@ -59,6 +67,7 @@ export default function CheckoutScreen() {
   );
   const [vietQrModalVisible, setVietQrModalVisible] = useState(false);
   const [createdOrderId, setCreatedOrderId] = useState<string>("");
+  const [createdOrderTotal, setCreatedOrderTotal] = useState<number>(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
@@ -69,7 +78,21 @@ export default function CheckoutScreen() {
   const isFirstMountRef = useRef(true);
   const prevListRef = useRef<Row[]>([]);
 
-  // Auto-reload addresses & cart whenever returning to Checkout (e.g. from /addresses)
+  const refreshMe = useCallback(() => {
+    if (!user) return;
+    void api<User>("/me", "GET")
+      .then((fresh) => {
+        if (fresh?.userId) setUser(fresh);
+      })
+      .catch(() => {});
+  }, [user, setUser]);
+
+  // Refresh /me ngay khi mở Checkout để số dư điểm thưởng luôn chính xác
+  useEffect(() => {
+    refreshMe();
+  }, [refreshMe]);
+
+  // Auto-reload addresses, cart & /me whenever returning to Checkout
   useFocusEffect(
     useCallback(() => {
       if (isFirstMountRef.current) {
@@ -78,14 +101,16 @@ export default function CheckoutScreen() {
       }
       addresses.reload();
       cart.reload();
-    }, [addresses.reload, cart.reload])
+      refreshMe();
+    }, [addresses.reload, cart.reload, refreshMe])
   );
 
   const handleRefresh = useCallback(() => {
     setRefreshing(true);
     addresses.reload();
     cart.reload();
-  }, [addresses.reload, cart.reload]);
+    refreshMe();
+  }, [addresses.reload, cart.reload, refreshMe]);
 
   useEffect(() => {
     if (!addresses.loading && !cart.loading) {
@@ -163,14 +188,30 @@ export default function CheckoutScreen() {
     return all.filter((r) => selectedFilterSet.has(String(r.variantId)));
   }, [cart.data, selectedFilterSet]);
 
+  const hasStockIssue = useMemo(
+    () =>
+      cartItems.some((item) => {
+        const stock = item.stock !== undefined && item.stock !== null ? Number(item.stock) : 99;
+        const vStatus = item.variantStatus ? String(item.variantStatus) : "";
+        const pStatus = item.productStatus ? String(item.productStatus) : "";
+        const unavailable =
+          (Boolean(vStatus) && vStatus !== "DANG_BAN") ||
+          (Boolean(pStatus) && pStatus !== "DANG_KINH_DOANH");
+        return unavailable || stock <= 0 || Number(item.quantity || 1) > stock;
+      }),
+    [cartItems],
+  );
+
   const voucherCode = params.voucher;
   const quoteKey = useMemo(
     () =>
       JSON.stringify({
         items: cartItems.map((r) => ({ variantId: String(r.variantId), quantity: Number(r.quantity || 1) })),
         voucher: voucherCode || "",
+        useLoyaltyPoints,
+        requestedPoints,
       }),
-    [cartItems, voucherCode]
+    [cartItems, voucherCode, useLoyaltyPoints, requestedPoints]
   );
 
   useEffect(() => {
@@ -182,6 +223,8 @@ export default function CheckoutScreen() {
     api<NonNullable<typeof quote>>("/promotions/quote", "POST", {
       items: cartItems.map((r) => ({ variantId: String(r.variantId), quantity: Number(r.quantity || 1) })),
       ...(voucherCode ? { voucher: voucherCode } : {}),
+      useLoyaltyPoints,
+      ...(useLoyaltyPoints && requestedPoints > 0 ? { redeemPoints: requestedPoints } : {}),
     })
       .then((res) => {
         if (!cancelled) setQuote(res);
@@ -190,14 +233,34 @@ export default function CheckoutScreen() {
     return () => {
       cancelled = true;
     };
-  }, [quoteKey, cartItems.length, voucherCode]);
+  }, [quoteKey, cartItems.length, voucherCode, useLoyaltyPoints, requestedPoints]);
 
   const localSubtotal = cartItems.reduce(
     (sum, r) => sum + Number(r.unitPrice || 0) * Number(r.quantity || 1),
     0
   );
   const subtotal = quote ? Number(quote.subtotal ?? localSubtotal) : localSubtotal;
-  const discount = quote ? Number(quote.discount ?? 0) : 0;
+  const availablePoints = quote?.availablePoints ?? Number(user?.loyaltyPoints || 0);
+  const fallbackAfterVoucher = Math.max(
+    0,
+    subtotal - Number(quote?.comboDiscount ?? 0) - Number(quote?.voucherDiscount ?? 0),
+  );
+  const maxRedeemablePoints =
+    quote?.maxRedeemablePoints ??
+    Math.floor(Math.min(availablePoints, 500, Math.floor(fallbackAfterVoucher / 100)) / 10) * 10;
+  const appliedPoints = useLoyaltyPoints
+    ? quote?.redeemedPoints !== undefined
+      ? Number(quote.redeemedPoints)
+      : Math.floor(
+          Math.min(
+            maxRedeemablePoints,
+            requestedPoints > 0 ? requestedPoints : maxRedeemablePoints,
+          ) / 10,
+        ) * 10
+    : 0;
+  const discount = quote
+    ? Number(quote.discount ?? 0)
+    : appliedPoints * 100;
   const shippingFee = quote
     ? Number(quote.shippingFee ?? 0)
     : localSubtotal >= 1000000 || localSubtotal === 0
@@ -206,15 +269,39 @@ export default function CheckoutScreen() {
   const total = quote
     ? Number(quote.total ?? Math.max(0, subtotal - discount + shippingFee))
     : Math.max(0, subtotal - discount + shippingFee);
+  const isZeroTotal = cartItems.length > 0 && total <= 0;
+  const vietQrBlocked =
+    !isZeroTotal && (quote?.vietQrAllowed === false || (total > 0 && total < 10000));
   const discountDetails = quote?.discountDetails || [];
+
+  useEffect(() => {
+    if (vietQrBlocked && paymentMethod === "VIETQR") {
+      setPaymentMethod("COD");
+    }
+  }, [vietQrBlocked, paymentMethod]);
+
+  useEffect(() => {
+    if (maxRedeemablePoints < 10 && useLoyaltyPoints) {
+      setUseLoyaltyPoints(false);
+      setRequestedPoints(0);
+    }
+  }, [maxRedeemablePoints, useLoyaltyPoints]);
 
   const handlePlaceOrder = async () => {
     if (cartItems.length === 0) {
       setError("Túi đồ của bạn đang trống. Vui lòng thêm sản phẩm trước khi đặt hàng.");
       return;
     }
+    if (hasStockIssue) {
+      setError("Một số sản phẩm trong đơn đã hết hàng hoặc vượt tồn kho. Vui lòng quay lại túi đồ để điều chỉnh.");
+      return;
+    }
     if (!selectedAddressId) {
       setError("Vui lòng chọn hoặc thêm địa chỉ nhận hàng.");
+      return;
+    }
+    if (!isZeroTotal && paymentMethod === "VIETQR" && vietQrBlocked) {
+      setError("Chuyển khoản VietQR áp dụng cho đơn từ 10.000đ trở lên. Vui lòng chọn COD hoặc giảm điểm đổi.");
       return;
     }
 
@@ -233,11 +320,14 @@ export default function CheckoutScreen() {
         {
           items,
           addressId: selectedAddressId,
-          paymentMethod:
-            paymentMethod === "VIETQR"
-              ? "VIETQR_CHUYEN_KHOAN_ONLINE"
-              : "COD_TIEN_MAT_KHI_NHAN",
+          paymentMethod: isZeroTotal
+            ? "DIEM_THUONG"
+            : paymentMethod === "VIETQR"
+            ? "VIETQR_CHUYEN_KHOAN_ONLINE"
+            : "COD_TIEN_MAT_KHI_NHAN",
           voucher: voucherCode,
+          useLoyaltyPoints: useLoyaltyPoints && appliedPoints > 0,
+          ...(useLoyaltyPoints && appliedPoints > 0 ? { redeemPoints: appliedPoints } : {}),
           ...(quote?.comboSessionId ? { sessionId: quote.comboSessionId } : {}),
         },
         requestKey()
@@ -247,9 +337,12 @@ export default function CheckoutScreen() {
       if (!realOrderId) {
         throw new Error("Không nhận được mã đơn hàng từ hệ thống.");
       }
+      const serverTotal = Number(res.total ?? total);
       setCreatedOrderId(realOrderId);
+      setCreatedOrderTotal(serverTotal);
+      refreshMe();
 
-      if (paymentMethod === "VIETQR") {
+      if (!isZeroTotal && paymentMethod === "VIETQR" && serverTotal >= 10000) {
         setVietQrModalVisible(true);
       } else {
         router.replace({
@@ -258,7 +351,9 @@ export default function CheckoutScreen() {
         });
       }
     } catch (e: any) {
-      if (e?.code === "STOCK_INSUFFICIENT") cart.reload();
+      if (e?.code === "STOCK_INSUFFICIENT" || e?.code === "PRODUCT_UNAVAILABLE") {
+        cart.reload();
+      }
       setError(
         e?.message ||
           "Không thể tạo đơn hàng. Vui lòng kiểm tra lại kết nối và thử lại."
@@ -284,9 +379,11 @@ export default function CheckoutScreen() {
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const qrAmount = createdOrderTotal > 0 ? createdOrderTotal : total;
+
   const handleDownloadQr = async () => {
     if (!createdOrderId) return;
-    const qrUrl = `https://img.vietqr.io/image/TCB-19038917693011-compact2.png?amount=${total}&addInfo=${encodeURIComponent(
+    const qrUrl = `https://img.vietqr.io/image/TCB-19038917693011-compact2.png?amount=${qrAmount}&addInfo=${encodeURIComponent(
       createdOrderId
     )}&accountName=${encodeURIComponent("NGUYEN VU KHANH")}`;
 
@@ -516,7 +613,15 @@ export default function CheckoutScreen() {
                 Chưa có sản phẩm nào trong túi đồ.
               </Text>
             ) : (
-              cartItems.map((item, idx) => (
+              cartItems.map((item, idx) => {
+                const itemStock = item.stock !== undefined && item.stock !== null ? Number(item.stock) : 99;
+                const itemQty = Number(item.quantity || 1);
+                const itemUnavail =
+                  (Boolean(item.variantStatus) && String(item.variantStatus) !== "DANG_BAN") ||
+                  (Boolean(item.productStatus) && String(item.productStatus) !== "DANG_KINH_DOANH");
+                const itemOut = itemStock <= 0 || itemUnavail;
+                const itemExceeds = !itemOut && itemQty > itemStock;
+                return (
                 <View
                   key={String(item.variantId || idx)}
                   style={[
@@ -541,49 +646,173 @@ export default function CheckoutScreen() {
                       {String(item.productName || "Sản phẩm YoFaSo")}
                     </Text>
                     <Text style={st.previewSub}>
-                      {String(item.colorName || "")} · Size {String(item.size || "")} · ×{Number(item.quantity || 1)}
+                      {String(item.colorName || "")} · Size {String(item.size || "")} · ×{itemQty}
                     </Text>
                     <Text style={st.previewPrice}>
-                      {formatVND(Number(item.unitPrice || 0) * Number(item.quantity || 1))}
+                      {formatVND(Number(item.unitPrice || 0) * itemQty)}
                     </Text>
+                    {(itemOut || itemExceeds) && (
+                      <Text style={{ fontSize: 11, fontFamily: "JakartaSemiBold", color: "#DC2626", marginTop: 3 }}>
+                        {itemOut
+                          ? "Sản phẩm hiện đã hết hàng hoặc ngừng kinh doanh."
+                          : `Chỉ còn ${itemStock} sản phẩm trong kho (đang đặt ${itemQty}).`}
+                      </Text>
+                    )}
                   </View>
                 </View>
-              ))
+                );
+              })
             )}
           </View>
         </View>
 
-        {/* Payment Method */}
+        {/* Loyalty Points Redemption Card */}
+        {user && (
+          <View style={st.sectionBlock}>
+            <Text style={st.sectionTitle}>Dùng điểm tích lũy</Text>
+            <View
+              style={[
+                st.payCard,
+                { flexDirection: "column", alignItems: "stretch", gap: 10 },
+                useLoyaltyPoints && maxRedeemablePoints >= 10 && st.payCardActive,
+                maxRedeemablePoints < 10 && { opacity: 0.65 },
+              ]}
+            >
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                <Ionicons name="sparkles" size={20} color={Colors.champagneDeep} />
+                <View style={{ flex: 1 }}>
+                  <Text style={st.payTitle}>
+                    Có {availablePoints.toLocaleString("vi-VN")} điểm thưởng
+                  </Text>
+                  <Text style={st.paySub}>
+                    {maxRedeemablePoints >= 10
+                      ? `Đổi tối đa ${maxRedeemablePoints} điểm = ${formatVND(maxRedeemablePoints * 100)} (bội số 10 điểm)`
+                      : "Cần tối thiểu 10 điểm (1.000đ) và tiền hàng sau voucher ≥ 1.000đ"}
+                  </Text>
+                </View>
+                <Switch
+                  value={useLoyaltyPoints && maxRedeemablePoints >= 10}
+                  disabled={maxRedeemablePoints < 10}
+                  onValueChange={(next) => {
+                    setUseLoyaltyPoints(next);
+                    setRequestedPoints(0);
+                  }}
+                  trackColor={{ false: Colors.borderHairline, true: Colors.champagne }}
+                  thumbColor={useLoyaltyPoints ? Colors.primary : "#FFFFFF"}
+                />
+              </View>
+
+              {useLoyaltyPoints && maxRedeemablePoints >= 10 && (
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    borderTopWidth: 1,
+                    borderTopColor: Colors.borderHairline,
+                    paddingTop: 10,
+                  }}
+                >
+                  <View>
+                    <Text style={{ fontSize: 12, fontFamily: "JakartaSemiBold", color: Colors.primary }}>
+                      Đang đổi {appliedPoints} điểm (−{formatVND(appliedPoints * 100)})
+                    </Text>
+                    <Text style={{ fontSize: 11, fontFamily: "Jakarta", color: Colors.textMuted }}>
+                      Điều chỉnh theo từng bậc 10 điểm
+                    </Text>
+                  </View>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                    <Pressable
+                      disabled={appliedPoints <= 10}
+                      onPress={() => setRequestedPoints(Math.max(10, appliedPoints - 10))}
+                      style={[
+                        st.phoneSyncSecondaryBtn,
+                        { paddingHorizontal: 10, paddingVertical: 6 },
+                        appliedPoints <= 10 && { opacity: 0.35 },
+                      ]}
+                    >
+                      <Text style={st.phoneSyncSecondaryBtnText}>−10</Text>
+                    </Pressable>
+                    <Pressable
+                      disabled={appliedPoints >= maxRedeemablePoints}
+                      onPress={() => setRequestedPoints(Math.min(maxRedeemablePoints, appliedPoints + 10))}
+                      style={[
+                        st.phoneSyncSecondaryBtn,
+                        { paddingHorizontal: 10, paddingVertical: 6 },
+                        appliedPoints >= maxRedeemablePoints && { opacity: 0.35 },
+                      ]}
+                    >
+                      <Text style={st.phoneSyncSecondaryBtnText}>+10</Text>
+                    </Pressable>
+                    {appliedPoints < maxRedeemablePoints && (
+                      <Pressable
+                        onPress={() => setRequestedPoints(0)}
+                        style={[st.phoneSyncPrimaryBtn, { paddingHorizontal: 10, paddingVertical: 6 }]}
+                      >
+                        <Text style={st.phoneSyncPrimaryBtnText}>Tối đa</Text>
+                      </Pressable>
+                    )}
+                  </View>
+                </View>
+              )}
+            </View>
+          </View>
+        )}
+
+        {/* Payment Method (3 VietQR Thresholds) */}
         <View style={st.sectionBlock}>
           <Text style={st.sectionTitle}>Hình thức thanh toán</Text>
 
-          <Pressable
-            onPress={() => setPaymentMethod("COD")}
-            style={[st.payCard, paymentMethod === "COD" && st.payCardActive]}
-          >
-            <View style={[st.radioCircle, paymentMethod === "COD" && st.radioCircleActive]}>
-              {paymentMethod === "COD" && <View style={st.radioInner} />}
+          {isZeroTotal ? (
+            <View style={[st.payCard, st.payCardActive]}>
+              <Ionicons name="sparkles" size={22} color={Colors.statusSuccess} />
+              <View style={{ flex: 1 }}>
+                <Text style={st.payTitle}>Thanh toán bằng điểm thưởng (0đ)</Text>
+                <Text style={st.paySub}>
+                  Điểm thưởng &amp; ưu đãi đã phủ 100% giá trị đơn hàng — chốt đơn trực tiếp không cần QR hay COD.
+                </Text>
+              </View>
             </View>
-            <Ionicons name="cash-outline" size={22} color={Colors.primary} />
-            <View style={{ flex: 1 }}>
-              <Text style={st.payTitle}>Thanh toán tiền mặt khi nhận hàng (COD)</Text>
-              <Text style={st.paySub}>Kiểm tra hàng trước khi thanh toán cho Shipper</Text>
-            </View>
-          </Pressable>
+          ) : (
+            <>
+              <Pressable
+                onPress={() => setPaymentMethod("COD")}
+                style={[st.payCard, paymentMethod === "COD" && st.payCardActive]}
+              >
+                <View style={[st.radioCircle, paymentMethod === "COD" && st.radioCircleActive]}>
+                  {paymentMethod === "COD" && <View style={st.radioInner} />}
+                </View>
+                <Ionicons name="cash-outline" size={22} color={Colors.primary} />
+                <View style={{ flex: 1 }}>
+                  <Text style={st.payTitle}>Thanh toán tiền mặt khi nhận hàng (COD)</Text>
+                  <Text style={st.paySub}>Kiểm tra hàng trước khi thanh toán cho Shipper</Text>
+                </View>
+              </Pressable>
 
-          <Pressable
-            onPress={() => setPaymentMethod("VIETQR")}
-            style={[st.payCard, paymentMethod === "VIETQR" && st.payCardActive]}
-          >
-            <View style={[st.radioCircle, paymentMethod === "VIETQR" && st.radioCircleActive]}>
-              {paymentMethod === "VIETQR" && <View style={st.radioInner} />}
-            </View>
-            <Ionicons name="qr-code-outline" size={22} color={Colors.champagneDeep} />
-            <View style={{ flex: 1 }}>
-              <Text style={st.payTitle}>Chuyển khoản VietQR (Napas247 tự động)</Text>
-              <Text style={st.paySub}>Xác nhận thanh toán tức thì qua Webhook ngân hàng</Text>
-            </View>
-          </Pressable>
+              <Pressable
+                disabled={vietQrBlocked}
+                onPress={() => !vietQrBlocked && setPaymentMethod("VIETQR")}
+                style={[
+                  st.payCard,
+                  paymentMethod === "VIETQR" && !vietQrBlocked && st.payCardActive,
+                  vietQrBlocked && { opacity: 0.48 },
+                ]}
+              >
+                <View style={[st.radioCircle, paymentMethod === "VIETQR" && !vietQrBlocked && st.radioCircleActive]}>
+                  {paymentMethod === "VIETQR" && !vietQrBlocked && <View style={st.radioInner} />}
+                </View>
+                <Ionicons name="qr-code-outline" size={22} color={vietQrBlocked ? Colors.textMuted : Colors.champagneDeep} />
+                <View style={{ flex: 1 }}>
+                  <Text style={st.payTitle}>Chuyển khoản VietQR (Napas247 tự động)</Text>
+                  <Text style={st.paySub}>
+                    {vietQrBlocked
+                      ? "VietQR áp dụng cho số tiền thanh toán từ 10.000đ. Hãy chọn COD hoặc giảm điểm đổi."
+                      : "Xác nhận thanh toán tức thì qua Webhook ngân hàng"}
+                  </Text>
+                </View>
+              </Pressable>
+            </>
+          )}
         </View>
 
         {/* Bill Breakdown */}
@@ -660,10 +889,15 @@ export default function CheckoutScreen() {
           title={
             busy
               ? "Đang tạo đơn hàng..."
+              : hasStockIssue
+              ? "TỒN KHO KHÔNG ĐỦ — QUAY LẠI TÚI ĐỒ"
+              : isZeroTotal
+              ? "XÁC NHẬN ĐẶT HÀNG BẰNG ĐIỂM (0đ)"
               : paymentMethod === "COD"
               ? "XÁC NHẬN ĐẶT HÀNG (COD)"
               : "QUÉT MÃ VIETQR THANH TOÁN"
           }
+          disabled={hasStockIssue || (!isZeroTotal && paymentMethod === "VIETQR" && vietQrBlocked)}
           loading={busy}
           onPress={handlePlaceOrder}
           style={{ height: 54, marginTop: 10 }}
@@ -691,7 +925,7 @@ export default function CheckoutScreen() {
             {createdOrderId ? (
               <Image
                 source={{
-                  uri: `https://img.vietqr.io/image/TCB-19038917693011-compact2.png?amount=${total}&addInfo=${encodeURIComponent(
+                  uri: `https://img.vietqr.io/image/TCB-19038917693011-compact2.png?amount=${qrAmount}&addInfo=${encodeURIComponent(
                     createdOrderId
                   )}&accountName=${encodeURIComponent("NGUYEN VU KHANH")}`,
                 }}
@@ -700,7 +934,7 @@ export default function CheckoutScreen() {
               />
             ) : (
               <QRCode
-                value={`2|99|19038917693011|NGUYEN VU KHANH||0|0|${total}|${createdOrderId}|transfer_myqr`}
+                value={`2|99|19038917693011|NGUYEN VU KHANH||0|0|${qrAmount}|${createdOrderId}|transfer_myqr`}
                 size={190}
                 color={Colors.primary}
                 backgroundColor="#FFFFFF"
@@ -760,7 +994,7 @@ export default function CheckoutScreen() {
             <View style={st.bankInfoRow}>
               <Text style={st.bankInfoLabel}>Số tiền:</Text>
               <Text style={[st.bankInfoValMono, { color: Colors.statusSuccess }]}>
-                {formatVND(total)}
+                {formatVND(qrAmount)}
               </Text>
             </View>
             <View style={st.bankInfoRow}>

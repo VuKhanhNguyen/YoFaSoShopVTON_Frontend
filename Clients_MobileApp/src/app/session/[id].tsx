@@ -18,7 +18,7 @@ import { Stack, router, useFocusEffect, useLocalSearchParams } from "expo-router
 import * as ImagePicker from "expo-image-picker";
 import { File } from "expo-file-system";
 import { Ionicons } from "@expo/vector-icons";
-import { api } from "@/lib/api";
+import { addOneToCart, api } from "@/lib/api";
 import { useResource } from "@/hooks/use-resource";
 import { useSession } from "@/lib/session";
 import {
@@ -800,19 +800,19 @@ export default function SessionResultScreen() {
                   onSingleBuy={() =>
                     void (async () => {
                       try {
-                        await api("/cart/items", "PUT", { variantId: session.variantId, quantity: 1 });
-                        Alert.alert("Đã thêm", `${session.productName} đã vào túi đồ của bạn.`);
+                        const res = await addOneToCart(session.variantId);
+                        Alert.alert("Đã thêm", `${session.productName} đã vào túi đồ của bạn (SL: ${res.quantity}).`);
                       } catch (e) {
-                        Alert.alert("Lỗi", (e as Error).message);
+                        Alert.alert("Không thể thêm vào túi đồ", (e as Error).message);
                       }
                     })()
                   }
                   onComboBuy={(secondVariantId, secondRecommendationId) =>
                     void (async () => {
                       try {
-                        await api("/cart/items", "PUT", { variantId: session.variantId, quantity: 1 });
+                        await addOneToCart(session.variantId);
                         if (secondVariantId && secondVariantId !== session.variantId) {
-                          await api("/cart/items", "PUT", { variantId: secondVariantId, quantity: 1 });
+                          await addOneToCart(secondVariantId);
                           if (secondRecommendationId) {
                             await api(`/scoring/recommendations/${secondRecommendationId}/interaction`, "PATCH", {
                               status: "DA_THEM_GIO_HANG",

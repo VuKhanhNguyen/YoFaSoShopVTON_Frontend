@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Banknote, CreditCard, QrCode, CheckCircle2, Printer, Loader2, Download } from "lucide-react";
+import { Banknote, CreditCard, QrCode, CheckCircle2, Printer, Loader2, Download, Sparkles, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Receipt } from "./receipt";
@@ -21,13 +21,25 @@ export function Payment({
   onPrint: (order: Order) => void;
   onClose?: () => void;
 }) {
-  const [method, setMethod] = useState<Method>("CASH");
+  const due = orderDue(draft);
+  const isZeroDue = due <= 0;
+  const vietQrBlocked = due > 0 && due < 10000;
+  const [method, setMethod] = useState<Method>(isZeroDue ? "POINTS" : "CASH");
   const [tendered, setTendered] = useState("");
   const [received, setReceived] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [completed, setCompleted] = useState<Order | null>(null);
   const [downloading, setDownloading] = useState(false);
-  const due = orderDue(draft);
+
+  useEffect(() => {
+    if (isZeroDue && method !== "POINTS") {
+      setMethod("POINTS");
+    } else if (!isZeroDue && method === "POINTS") {
+      setMethod("CASH");
+    } else if (vietQrBlocked && method === "QR") {
+      setMethod("CASH");
+    }
+  }, [isZeroDue, vietQrBlocked, method]);
 
   const handleAutoPrint = async (orderToPrint: Order) => {
     if (downloading) return;
@@ -60,10 +72,11 @@ export function Payment({
         }
         return;
       }
-      if (submitting) return;
+      if (submitting || isZeroDue) return;
       const modes: Record<string, Method> = { F1: "CASH", F2: "QR", F3: "CARD" };
       const selected = modes[e.key];
       if (selected) {
+        if (selected === "QR" && vietQrBlocked) return;
         e.preventDefault();
         setMethod(selected);
         setReceived(false);
@@ -71,7 +84,7 @@ export function Payment({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [submitting, completed, downloading, onClose]);
+  }, [submitting, completed, downloading, onClose, isZeroDue, vietQrBlocked]);
 
   const cash = Number(tendered) || 0;
 
@@ -79,7 +92,8 @@ export function Payment({
     if (submitting) return;
     setSubmitting(true);
     try {
-      const res = await onComplete(method, method === "CASH" ? cash : due);
+      const effectiveMethod: Method = isZeroDue ? "POINTS" : method;
+      const res = await onComplete(effectiveMethod, effectiveMethod === "CASH" ? cash : due);
       if (res) setCompleted(res);
     } catch {
       // Handled by caller toast
@@ -94,7 +108,15 @@ export function Payment({
         <div role="status" className="flex items-center gap-2 rounded-md bg-success-subtle p-4 font-semibold text-success">
           <CheckCircle2 className="h-5 w-5 shrink-0" />
           <span>
-            Đã lưu & thanh toán thành công ({completed.method === "CASH" ? "Tiền mặt" : completed.method === "QR" ? "VietQR chuyển khoản" : "Thẻ POS"}) · {vnd(orderDue(completed))}
+            Đã lưu &amp; thanh toán thành công (
+            {completed.method === "POINTS"
+              ? "Thanh toán bằng điểm thưởng"
+              : completed.method === "CASH"
+              ? "Tiền mặt"
+              : completed.method === "QR"
+              ? "VietQR chuyển khoản"
+              : "Thẻ POS"}
+            ) · {vnd(completed.total ?? orderDue(completed))}
           </span>
         </div>
         <Receipt order={completed} />
@@ -131,38 +153,66 @@ export function Payment({
   return (
     <div className="grid gap-6 md:grid-cols-[1fr_2fr]">
       <nav className="flex flex-wrap gap-2 md:flex-col" aria-label="Phương thức thanh toán">
-        {(
-          [
-            ["CASH", "Tiền mặt", "F1", Banknote],
-            ["QR", "VietQR Napas247", "F2", QrCode],
-            ["CARD", "Quẹt thẻ POS", "F3", CreditCard],
-          ] as const
-        ).map(([key, label, shortcut, Icon]) => (
-          <Button
-            key={key}
-            variant={method === key ? "default" : "outline"}
-            aria-pressed={method === key}
-            className="h-12 justify-start gap-2"
-            disabled={submitting}
-            onClick={() => {
-              setMethod(key);
-              setReceived(false);
-            }}
-          >
-            <Icon className="h-4 w-4" />
-            {label}
-            <kbd className="ml-auto font-mono text-xs opacity-70">{shortcut}</kbd>
+        {isZeroDue ? (
+          <Button variant="default" aria-pressed className="h-12 justify-start gap-2" disabled={submitting}>
+            <Sparkles className="h-4 w-4" />
+            Điểm thưởng (0 đ)
           </Button>
-        ))}
+        ) : (
+          (
+            [
+              ["CASH", "Tiền mặt", "F1", Banknote],
+              ["QR", "VietQR Napas247", "F2", QrCode],
+              ["CARD", "Quẹt thẻ POS", "F3", CreditCard],
+            ] as const
+          ).map(([key, label, shortcut, Icon]) => {
+            const qrDisabled = key === "QR" && vietQrBlocked;
+            return (
+              <Button
+                key={key}
+                variant={method === key ? "default" : "outline"}
+                aria-pressed={method === key}
+                className="h-12 justify-start gap-2"
+                disabled={submitting || qrDisabled}
+                title={qrDisabled ? "Chuyển khoản VietQR yêu cầu số tiền tối thiểu 10.000 đ" : undefined}
+                onClick={() => {
+                  if (qrDisabled) return;
+                  setMethod(key);
+                  setReceived(false);
+                }}
+              >
+                <Icon className="h-4 w-4" />
+                {label}
+                <kbd className="ml-auto font-mono text-xs opacity-70">{shortcut}</kbd>
+              </Button>
+            );
+          })
+        )}
       </nav>
 
       <section className="min-w-0 space-y-5">
         <div>
           <p className="text-sm text-muted-foreground">Số tiền cần thanh toán</p>
           <p className="mt-2 break-words font-mono text-3xl font-bold text-accent-hover">{vnd(due)}</p>
+          {vietQrBlocked && (
+            <p className="mt-2 flex items-center gap-1.5 rounded-lg border border-warning/40 bg-warning-subtle px-3 py-2 text-xs font-medium text-warning">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              VietQR Napas247 áp dụng cho giao dịch từ 10.000 đ. Vui lòng thu tiền mặt hoặc điều chỉnh điểm thưởng.
+            </p>
+          )}
         </div>
 
-        {method === "CASH" ? (
+        {isZeroDue ? (
+          <div className="space-y-3 rounded-xl border border-success/40 bg-success-subtle/60 p-5 text-sm">
+            <div className="flex items-center gap-2 font-bold text-success">
+              <Sparkles className="h-5 w-5" />
+              Thanh toán 100% bằng ưu đãi &amp; điểm thưởng (0 đ)
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Hóa đơn đã được khấu trừ toàn bộ về 0 đ (không cần thu tiền mặt hay tạo mã VietQR). Bấm xác nhận để ghi nhận đơn và xuất hóa đơn ngay.
+            </p>
+          </div>
+        ) : method === "CASH" ? (
           <>
             <label className="block space-y-2 text-sm font-semibold">
               Tiền khách đưa
@@ -243,7 +293,7 @@ export function Payment({
 
         <Button
           className="h-14 w-full text-base font-bold gap-2"
-          disabled={submitting || (method === "CASH" ? cash < due : !received)}
+          disabled={submitting || (!isZeroDue && (method === "CASH" ? cash < due : !received))}
           onClick={handleConfirm}
         >
           {submitting ? (

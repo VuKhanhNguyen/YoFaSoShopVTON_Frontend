@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
@@ -74,16 +75,65 @@ export function StaffNotificationPopover({ role }: { role: Role }) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<NotifTab>("all");
   const [selected, setSelected] = useState<StaffNotification | null>(null);
-  const rootRef = useRef<HTMLDivElement>(null);
+  const [mounted, setMounted] = useState(false);
+  const [panelStyle, setPanelStyle] = useState<CSSProperties>({});
+  const triggerRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => setMounted(true), []);
+
+  const updatePosition = useCallback(() => {
+    if (typeof window === "undefined" || !triggerRef.current) return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const top = Math.max(rect.bottom + 8, 56);
+    const maxHeight = Math.min(580, Math.max(240, vh - top - 16));
+
+    if (vw < 640) {
+      setPanelStyle({
+        position: "fixed",
+        top,
+        left: 12,
+        right: 12,
+        maxHeight,
+      });
+    } else {
+      const panelWidth = Math.min(430, vw - 24);
+      const left = Math.min(Math.max(12, rect.right - panelWidth), vw - panelWidth - 12);
+      setPanelStyle({
+        position: "fixed",
+        top,
+        left,
+        width: panelWidth,
+        maxHeight,
+      });
+    }
+  }, []);
 
   useEffect(() => {
     if (!open) return;
     void refresh(true);
+    updatePosition();
+    const onPositionChange = () => updatePosition();
+    window.addEventListener("resize", onPositionChange, { passive: true });
+    window.addEventListener("scroll", onPositionChange, { passive: true, capture: true });
+    return () => {
+      window.removeEventListener("resize", onPositionChange);
+      window.removeEventListener("scroll", onPositionChange, true);
+    };
+  }, [open, refresh, updatePosition]);
+
+  useEffect(() => {
+    if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+      if (selected !== null) return;
+      const target = e.target as Node;
+      if (triggerRef.current?.contains(target) || panelRef.current?.contains(target)) return;
+      setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape" && selected === null) setOpen(false);
     };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
@@ -91,7 +141,7 @@ export function StaffNotificationPopover({ role }: { role: Role }) {
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [open, refresh]);
+  }, [open, selected]);
 
   const list = filterByTab(items, tab);
   const hasUrgent = items.some((n) => !n.read && n.urgent);
@@ -117,7 +167,7 @@ export function StaffNotificationPopover({ role }: { role: Role }) {
   const SelectedIcon = selected ? TYPE_ICON[selected.type] || ClipboardCheck : ClipboardCheck;
 
   return (
-    <div ref={rootRef} className="relative">
+    <div ref={triggerRef} className="relative">
       <Button
         variant="outline"
         size="icon"
@@ -138,8 +188,22 @@ export function StaffNotificationPopover({ role }: { role: Role }) {
         )}
       </Button>
 
-      {open && (
-        <div className="absolute right-0 top-11 z-50 flex max-h-[580px] w-[430px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-modal">
+      {open &&
+        mounted &&
+        createPortal(
+          <>
+            <div
+              aria-hidden="true"
+              onClick={() => selected === null && setOpen(false)}
+              className="fixed inset-0 z-[49] bg-black/20 sm:hidden"
+            />
+            <div
+              ref={panelRef}
+              style={panelStyle}
+              role="region"
+              aria-label="Thông báo vận hành"
+              className="z-[50] flex flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-modal"
+            >
           <div className="shrink-0 border-b border-border">
             <div className="flex items-center justify-between px-4 pb-2 pt-3">
               <div className="flex items-center gap-2">
@@ -315,8 +379,10 @@ export function StaffNotificationPopover({ role }: { role: Role }) {
               </span>
             ) : null}
           </div>
-        </div>
-      )}
+            </div>
+          </>,
+          document.body
+        )}
 
       {/* Dialog Chi tiết Thông báo */}
       <Dialog open={selected !== null} onOpenChange={(next) => !next && setSelected(null)}>

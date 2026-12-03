@@ -239,6 +239,24 @@
         "type": "string",
         "minLength": 0,
         "maxLength": 50
+      },
+      "paymentMethod": {
+        "type": "string",
+        "minLength": 0,
+        "maxLength": 40
+      },
+      "sessionId": {
+        "type": "string",
+        "minLength": 0,
+        "maxLength": 30
+      },
+      "redeemPoints": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 500
+      },
+      "useLoyaltyPoints": {
+        "type": "boolean"
       }
     },
     "type": "object",
@@ -496,7 +514,7 @@
       },
       "pattern": {
         "type": "string",
-        "pattern": "^(?:VAI_TRON|HOA_VAN_NHO|HOA_TO_BAN|KE_SOC_TAM|KE_CARO|IN_HINH)$"
+        "pattern": "^(?:VAI_TRON|HOA_TIET_NHO|HOA_TIET_LON|KE_SOC|KE_CARO|IN_HINH)$"
       }
     },
     "type": "object",

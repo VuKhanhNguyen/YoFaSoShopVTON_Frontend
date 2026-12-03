@@ -119,10 +119,12 @@ export function People() {
     detail = useResource<Row>(id ? `/admin/users/${id}` : null);
   const options = {
     roleIds:
-      roles.data?.map((r) => ({
-        value: String(r.roleId),
-        label: String(r.label || r.name),
-      })) || [],
+      roles.data
+        ?.filter((r) => String(r.roleId) !== "VT006" && String(r.name) !== "ROLE_WALK_IN_CUSTOMER")
+        .map((r) => ({
+          value: String(r.roleId),
+          label: String(r.label || r.name),
+        })) || [],
   };
   return (
     <>

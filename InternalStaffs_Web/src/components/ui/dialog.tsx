@@ -96,7 +96,7 @@ export function DialogOverlay({ className }: { className?: string }) {
     <div
       aria-hidden="true"
       onClick={() => ctx.setOpen(false)}
-      className={cn("fixed inset-0 z-50 bg-overlay backdrop-blur-xs transition-opacity animate-in fade-in-0", className)}
+      className={cn("fixed inset-0 z-[60] bg-overlay backdrop-blur-xs transition-opacity animate-in fade-in-0", className)}
     />
   );
 }
@@ -133,7 +133,7 @@ export function DialogContent({
         role="dialog"
         aria-modal="true"
         className={cn(
-          "fixed left-[50%] top-[50%] z-50 grid w-[calc(100%-24px)] max-w-lg max-h-[calc(100dvh-32px)] overflow-y-auto translate-x-[-50%] translate-y-[-50%] gap-4 rounded-xl border border-border bg-surface p-5 shadow-modal duration-200 animate-in fade-in-0 zoom-in-95",
+          "fixed left-[50%] top-[50%] z-[60] grid w-[calc(100%-24px)] max-w-lg max-h-[calc(100dvh-32px)] overflow-y-auto translate-x-[-50%] translate-y-[-50%] gap-4 rounded-xl border border-border bg-surface p-5 shadow-modal duration-200 animate-in fade-in-0 zoom-in-95",
           className
         )}
       >

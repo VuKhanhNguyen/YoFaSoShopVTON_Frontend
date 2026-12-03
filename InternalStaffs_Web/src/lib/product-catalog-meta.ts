@@ -29,9 +29,9 @@ export type GarmentLength =
   | "DAI_CHAM_GOT";
 export type PatternType =
   | "VAI_TRON"
-  | "HOA_VAN_NHO"
-  | "HOA_TO_BAN"
-  | "KE_SOC_TAM"
+  | "HOA_TIET_NHO"
+  | "HOA_TIET_LON"
+  | "KE_SOC"
   | "KE_CARO"
   | "IN_HINH";
 export type ProductStatus = "BAN_NHAP" | "DANG_XU_LY_AI" | "DANG_KINH_DOANH" | "TAM_NGUNG";
@@ -89,9 +89,9 @@ export const LENGTH_OPTIONS: (LabeledOption<GarmentLength> & { groups: VtonCateg
 
 export const PATTERN_OPTIONS: LabeledOption<PatternType>[] = [
   { value: "VAI_TRON", label: "Vải trơn" },
-  { value: "HOA_VAN_NHO", label: "Hoa văn nhỏ" },
-  { value: "HOA_TO_BAN", label: "Hoa to bản" },
-  { value: "KE_SOC_TAM", label: "Kẻ sọc tăm" },
+  { value: "HOA_TIET_NHO", label: "Họa tiết nhỏ" },
+  { value: "HOA_TIET_LON", label: "Họa tiết lớn" },
+  { value: "KE_SOC", label: "Kẻ sọc" },
   { value: "KE_CARO", label: "Kẻ ca rô" },
   { value: "IN_HINH", label: "In hình" },
 ];

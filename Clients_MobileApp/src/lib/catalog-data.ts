@@ -5,7 +5,7 @@
 
 export type LoaiDanhMuc = "upper_body" | "lower_body" | "dress";
 export type FormDang = "OM_SAT" | "SUONG_VUA" | "RONG_OVERSIZE";
-export type HoaTiet = "VAI_TRON" | "KE_SOC_TAM" | "HOA_VAN_NHO" | "KE_CARO";
+export type HoaTiet = "VAI_TRON" | "HOA_TIET_NHO" | "HOA_TIET_LON" | "KE_SOC" | "KE_CARO" | "IN_HINH";
 export type KichCo = "XS" | "S" | "M" | "L" | "XL";
 export const KICH_CO: KichCo[] = ["XS", "S", "M", "L", "XL"];
 
@@ -341,7 +341,7 @@ export const SAN_PHAM_MOCK: SanPham[] = [
     tenSanPham: "Áo Dệt Kim Kẻ Sọc Cổ Tròn (Fine Stripe Knitwear)",
     loai: "upper_body",
     formDang: "SUONG_VUA",
-    hoaTiet: "KE_SOC_TAM",
+    hoaTiet: "KE_SOC",
     giaBan: 520000,
     hinhAnh: EditorialImages.stripe,
     chatLieu: "Sợi dệt kim Viscose mảnh, co giãn nhẹ",
