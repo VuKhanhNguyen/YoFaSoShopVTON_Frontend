@@ -15,10 +15,10 @@ import {
   SUPPORT_FAQS,
   openPhoneDialer,
   openShowroomMaps,
-  openSupportEmail,
   openZaloChat,
 } from "@/lib/support-config";
 import { ScalePressable } from "@/components/shop/MotionPrimitives";
+import { SupportEmailModal } from "@/components/shop/SupportEmailModal";
 
 export default function SupportScreen() {
   const { section } = useLocalSearchParams<{ section?: string }>();
@@ -31,6 +31,7 @@ export default function SupportScreen() {
   const [openFaqId, setOpenFaqId] = useState<string | null>(
     section === "size" ? "size" : SUPPORT_FAQS[0].id,
   );
+  const [emailModalOpen, setEmailModalOpen] = useState(false);
 
   const recentOrders = (ordersState.data || []).slice(0, 2);
   const recentSessions = (vtonState.data || []).slice(0, 2);
@@ -111,7 +112,7 @@ export default function SupportScreen() {
 
             <ScalePressable
               accessibilityLabel={`Gửi Email ${SHOP_SUPPORT.email}`}
-              onPress={() => void openSupportEmail()}
+              onPress={() => setEmailModalOpen(true)}
               style={st.contactTile}
             >
               <View style={[st.contactIconWrap, { backgroundColor: Colors.champagneSubtle }]}>
@@ -295,6 +296,12 @@ export default function SupportScreen() {
           </View>
         </View>
       </ScrollView>
+
+      <SupportEmailModal
+        visible={emailModalOpen}
+        recipientEmail={SHOP_SUPPORT.email}
+        onClose={() => setEmailModalOpen(false)}
+      />
     </View>
   );
 }

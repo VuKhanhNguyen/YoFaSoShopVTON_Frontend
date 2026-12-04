@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
+  ActivityIndicator,
   Platform,
   Pressable,
   RefreshControl,
@@ -11,6 +12,19 @@ import {
 } from "react-native";
 import { router, Stack, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import Animated, {
+  Extrapolation,
+  LinearTransition,
+  SlideOutLeft,
+  interpolate,
+  runOnJS,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
 import { api, ApiError, publicUrl } from "@/lib/api";
 import { useResource } from "@/hooks/use-resource";
 import { useSession } from "@/lib/session";
@@ -18,8 +32,162 @@ import type { Row } from "@/lib/models";
 import { Colors, Radii, Shadows } from "@/constants/theme";
 import { formatVND, isVoucherInUseOrUsed } from "@/lib/catalog-data";
 import { Button, EmptyState, Sheet } from "@/components/shop/ui";
-import { AnimatedToast, ScalePressable } from "@/components/shop/MotionPrimitives";
+import {
+  AnimatedToast,
+  SPRING_SNAPPY,
+  ScalePressable,
+} from "@/components/shop/MotionPrimitives";
 import { ListCardSkeleton, SmartImage } from "@/components/shop/Skeleton";
+
+const SWIPE_DELETE_WIDTH = 86;
+const SWIPE_MAX_OVERSHOOT = 114;
+
+interface SwipeableCartRowProps {
+  itemId: string;
+  itemName: string;
+  isOpen: boolean;
+  isBusy: boolean;
+  onSwipeStart: (id: string) => void;
+  onOpenChange: (id: string, open: boolean) => void;
+  onDelete: () => void;
+  children: ReactNode;
+}
+
+/**
+ * Shopee-style swipe-left-to-reveal-delete row running 100% on the UI thread (60fps).
+ */
+const SwipeableCartRow = memo(function SwipeableCartRow({
+  itemId,
+  itemName,
+  isOpen,
+  isBusy,
+  onSwipeStart,
+  onOpenChange,
+  onDelete,
+  children,
+}: SwipeableCartRowProps) {
+  const reducedMotion = useReducedMotion();
+  const translateX = useSharedValue(0);
+  const startX = useSharedValue(0);
+
+  // Sync external close (e.g. another card opened, list scrolled, or row tapped)
+  useEffect(() => {
+    const target = isOpen ? -SWIPE_DELETE_WIDTH : 0;
+    translateX.set(
+      reducedMotion
+        ? withTiming(target, { duration: 120 })
+        : withSpring(target, SPRING_SNAPPY),
+    );
+  }, [isOpen, reducedMotion, translateX]);
+
+  const panGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .enabled(!isBusy)
+        .activeOffsetX([-10, 10])
+        .failOffsetY([-10, 10])
+        .onStart(() => {
+          startX.set(translateX.get());
+          runOnJS(onSwipeStart)(itemId);
+        })
+        .onUpdate((e) => {
+          const raw = startX.get() + e.translationX;
+          if (raw >= 0) {
+            translateX.set(0);
+            return;
+          }
+          if (raw >= -SWIPE_DELETE_WIDTH) {
+            translateX.set(raw);
+            return;
+          }
+          // Soft rubber-band resistance past the delete button width
+          const extra = Math.abs(raw + SWIPE_DELETE_WIDTH);
+          translateX.set(Math.max(-SWIPE_MAX_OVERSHOOT, -SWIPE_DELETE_WIDTH - extra * 0.24));
+        })
+        .onEnd((e) => {
+          const projected = translateX.get() + e.velocityX * 0.08;
+          const shouldOpen = projected < -SWIPE_DELETE_WIDTH * 0.42;
+          const target = shouldOpen ? -SWIPE_DELETE_WIDTH : 0;
+          translateX.set(
+            reducedMotion
+              ? withTiming(target, { duration: 120 })
+              : withSpring(target, { ...SPRING_SNAPPY, velocity: e.velocityX }),
+          );
+          runOnJS(onOpenChange)(itemId, shouldOpen);
+        }),
+    [isBusy, itemId, onOpenChange, onSwipeStart, reducedMotion, startX, translateX],
+  );
+
+  const cardAnimatedStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: translateX.get() }],
+  }));
+
+  // Fade red underlay from 0 when closed so rounded corners never show red edge bleed
+  const underlayAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(translateX.get(), [-8, 0], [1, 0], Extrapolation.CLAMP),
+  }));
+
+  const actionContentAnimatedStyle = useAnimatedStyle(() => {
+    const progress = -translateX.get() / SWIPE_DELETE_WIDTH;
+    return {
+      opacity: interpolate(progress, [0.12, 0.75], [0.2, 1], Extrapolation.CLAMP),
+      transform: [
+        { translateX: interpolate(progress, [0, 1], [14, 0], Extrapolation.CLAMP) },
+        { scale: interpolate(progress, [0, 0.9, 1.3], [0.76, 1, 1.08], Extrapolation.CLAMP) },
+      ],
+    };
+  });
+
+  return (
+    <Animated.View
+      layout={reducedMotion ? undefined : LinearTransition.springify().damping(20).stiffness(260)}
+      exiting={reducedMotion ? undefined : SlideOutLeft.duration(220)}
+      style={st.swipeShadowWrap}
+    >
+      <View style={st.swipeClipWrap}>
+        {/* Revealed red Delete action behind the card */}
+        <Animated.View style={[st.swipeDeleteUnderlay, underlayAnimatedStyle]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Xóa ${itemName} khỏi túi đồ`}
+            disabled={isBusy}
+            onPress={onDelete}
+            style={({ pressed }) => [
+              st.swipeDeleteBtn,
+              pressed && st.swipeDeleteBtnPressed,
+            ]}
+          >
+            <Animated.View style={[st.swipeDeleteContent, actionContentAnimatedStyle]}>
+              {isBusy ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <>
+                  <Ionicons name="trash-outline" size={20} color="#FFFFFF" />
+                  <Text style={st.swipeDeleteLabel}>Xóa</Text>
+                </>
+              )}
+            </Animated.View>
+          </Pressable>
+        </Animated.View>
+
+        {/* Foreground swipeable card (opaque surface prevents red bleed on dimmed unchecked/OOS items) */}
+        <GestureDetector gesture={panGesture}>
+          <Animated.View style={[st.swipeCardSurface, cardAnimatedStyle]}>
+            {children}
+            {isOpen && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Đóng thao tác xóa"
+                onPress={() => onOpenChange(itemId, false)}
+                style={StyleSheet.absoluteFill}
+              />
+            )}
+          </Animated.View>
+        </GestureDetector>
+      </View>
+    </Animated.View>
+  );
+});
 
 interface LocalCartItem {
   variantId: string;
@@ -87,7 +255,16 @@ export default function CartScreen() {
   });
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [busyIds, setBusyIds] = useState<Record<string, boolean>>({});
+  const [openSwipeId, setOpenSwipeId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+
+  const handleSwipeStart = useCallback((id: string) => {
+    setOpenSwipeId((curr) => (curr && curr !== id ? null : curr));
+  }, []);
+
+  const handleSwipeOpenChange = useCallback((id: string, open: boolean) => {
+    setOpenSwipeId((curr) => (open ? id : curr === id ? null : curr));
+  }, []);
 
   const showToast = useCallback(
     (message: string, tone: "success" | "info" | "warning" | "error" = "success", duration = 2200) => {
@@ -318,6 +495,7 @@ export default function CartScreen() {
           setLocalCart((prev) => prev.filter((i) => i.variantId !== variantId));
         }
         setSelectedIds((prev) => prev.filter((id) => id !== variantId));
+        setOpenSwipeId((curr) => (curr === variantId ? null : curr));
         showToast("Đã xóa sản phẩm khỏi túi đồ", "info", 1800);
       } catch (err) {
         showToast(
@@ -436,6 +614,9 @@ export default function CartScreen() {
         <ScrollView
           showsVerticalScrollIndicator={false}
           contentContainerStyle={st.scrollContent}
+          onScrollBeginDrag={() => {
+            if (openSwipeId) setOpenSwipeId(null);
+          }}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -460,7 +641,10 @@ export default function CartScreen() {
                 Chọn tất cả ({selectedItems.length}/{inStockItems.length} sản phẩm)
               </Text>
             </Pressable>
-            
+            <View style={st.swipeHintPill}>
+              <Ionicons name="arrow-back" size={11} color={Colors.textMuted} />
+              <Text style={st.swipeHintText}>Vuốt trái xóa</Text>
+            </View>
           </View>
 
           {/* Cart Items List */}
@@ -476,8 +660,17 @@ export default function CartScreen() {
               const isComboItem = comboVariantSet.has(item.variantId);
               const nextMinusQty = item.quantity > maxQty ? maxQty : item.quantity - 1;
               return (
-              <View
+              <SwipeableCartRow
                 key={item.variantId}
+                itemId={item.variantId}
+                itemName={item.name}
+                isOpen={openSwipeId === item.variantId}
+                isBusy={isBusy}
+                onSwipeStart={handleSwipeStart}
+                onOpenChange={handleSwipeOpenChange}
+                onDelete={() => void updateQuantity(item, 0)}
+              >
+              <View
                 style={[
                   st.itemCard,
                   !checked && !outOfStock && { opacity: 0.72 },
@@ -593,6 +786,7 @@ export default function CartScreen() {
                   ) : null}
                 </View>
               </View>
+              </SwipeableCartRow>
               );
             })}
           </View>
@@ -1006,6 +1200,16 @@ const st = StyleSheet.create({
     fontFamily: "JakartaSemiBold",
     color: Colors.primary,
   },
+  swipeHintPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+  },
+  swipeHintText: {
+    fontSize: 11,
+    fontFamily: "Jakarta",
+    color: Colors.textMuted,
+  },
   checkboxBox: {
     width: 22,
     height: 22,
@@ -1031,6 +1235,46 @@ const st = StyleSheet.create({
   itemsList: {
     gap: 12,
   },
+  swipeShadowWrap: {
+    borderRadius: Radii.lg,
+    ...Shadows.dock,
+  },
+  swipeClipWrap: {
+    borderRadius: Radii.lg,
+    overflow: "hidden",
+    backgroundColor: Colors.surface,
+  },
+  swipeDeleteUnderlay: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: Colors.statusDanger,
+    alignItems: "flex-end",
+    justifyContent: "center",
+  },
+  swipeDeleteBtn: {
+    width: SWIPE_DELETE_WIDTH,
+    height: "100%",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 8,
+  },
+  swipeDeleteBtnPressed: {
+    backgroundColor: "#B91C1C",
+  },
+  swipeDeleteContent: {
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 4,
+  },
+  swipeDeleteLabel: {
+    fontSize: 12,
+    fontFamily: "JakartaSemiBold",
+    color: "#FFFFFF",
+    letterSpacing: 0.2,
+  },
+  swipeCardSurface: {
+    backgroundColor: Colors.surface,
+    borderRadius: Radii.lg,
+  },
   itemCard: {
     flexDirection: "row",
     backgroundColor: Colors.surface,
@@ -1039,7 +1283,6 @@ const st = StyleSheet.create({
     borderColor: Colors.borderHairline,
     padding: 12,
     gap: 10,
-    ...Shadows.dock,
   },
   itemImage: {
     width: 78,

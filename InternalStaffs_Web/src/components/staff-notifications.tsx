@@ -344,7 +344,7 @@ export function StaffNotificationPopover({ role }: { role: Role }) {
                   sseConnected ? "bg-success" : "bg-warning"
                 }`}
               />
-              {sseConnected ? "Realtime SSE đang hoạt động" : "Đồng bộ định kỳ"}
+              {sseConnected ? "Đang hoạt động" : "Đồng bộ định kỳ"}
             </span>
             {webPushState === "enabled" ? (
               <Button

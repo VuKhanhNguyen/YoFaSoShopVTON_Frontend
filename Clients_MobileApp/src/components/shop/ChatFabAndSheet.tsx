@@ -39,11 +39,11 @@ import { useSession } from "@/lib/session";
 import {
   SHOP_SUPPORT,
   openPhoneDialer,
-  openSupportEmail,
   openZaloChat,
 } from "@/lib/support-config";
 import { SPRING_SNAPPY, ScalePressable, SlidingTabs } from "./MotionPrimitives";
 import { PrivateImage } from "./PrivateImage";
+import { SupportEmailModal } from "./SupportEmailModal";
 
 const FAB_SIZE = 56;
 const EDGE_MARGIN = 16;
@@ -294,6 +294,7 @@ export const ChatSheetModal = memo(function ChatSheetModal() {
   const [pendingImageKey, setPendingImageKey] = useState<string | null>(null);
   const [pendingImageUri, setPendingImageUri] = useState<string | null>(null);
   const [zoomImageSource, setZoomImageSource] = useState<{ uri: string; headers?: Record<string, string> } | null>(null);
+  const [supportEmailTarget, setSupportEmailTarget] = useState<string | null>(null);
   const [errorText, setErrorText] = useState("");
 
   const listRef = useRef<FlatList<ChatMessageItem> | null>(null);
@@ -679,7 +680,7 @@ export const ChatSheetModal = memo(function ChatSheetModal() {
                   <Text style={st.contactBtnOutlineText}>Zalo</Text>
                 </ScalePressable>
                 <ScalePressable
-                  onPress={() => void openSupportEmail(att.contactCard?.email)}
+                  onPress={() => setSupportEmailTarget(att.contactCard?.email || SHOP_SUPPORT.email)}
                   style={st.contactBtnOutline}
                 >
                   <Ionicons name="mail-outline" size={14} color={Colors.primary} />
@@ -1064,6 +1065,12 @@ export const ChatSheetModal = memo(function ChatSheetModal() {
           </Pressable>
         </Modal>
       )}
+
+      <SupportEmailModal
+        visible={supportEmailTarget !== null}
+        recipientEmail={supportEmailTarget || SHOP_SUPPORT.email}
+        onClose={() => setSupportEmailTarget(null)}
+      />
     </Modal>
   );
 });

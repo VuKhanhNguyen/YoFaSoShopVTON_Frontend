@@ -25,6 +25,10 @@ import {
   PlusCircle,
   Camera,
   Banknote,
+  ChevronLeft,
+  ChevronRight,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -93,11 +97,28 @@ export function PosTerminal() {
   const [mobileTab, setMobileTab] = useState<"catalog" | "cart">("catalog");
 
   // 2. Real Data from Backend
-  const [categories, setCategories] = useState<{ categoryId: string; name: string }[]>([]);
+  const [categories, setCategories] = useState<
+    { categoryId: string; name: string; parentId: string | null }[]
+  >([]);
+  const [activeRootGroup, setActiveRootGroup] = useState<string>("ALL");
+  const [subCategoryOpen, setSubCategoryOpen] = useState<boolean>(false);
   const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
   const [products, setProducts] = useState<any[]>([]);
   const [loadingProducts, setLoadingProducts] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+
+  // Category horizontal slider (mouse drag + arrows + wheel)
+  const categorySliderRef = useRef<HTMLDivElement>(null);
+  const categoryDragRef = useRef({
+    down: false,
+    moved: false,
+    suppressClick: false,
+    startX: 0,
+    startScrollLeft: 0,
+  });
+  const [isDraggingCategoryBar, setIsDraggingCategoryBar] = useState(false);
+  const [canScrollCatLeft, setCanScrollCatLeft] = useState(false);
+  const [canScrollCatRight, setCanScrollCatRight] = useState(false);
 
   // Variant selector popup
   const [selectedProductForVariant, setSelectedProductForVariant] = useState<any | null>(null);
@@ -195,13 +216,15 @@ export function PosTerminal() {
   // 1. Fetch Categories from Database
   const fetchCategories = useCallback(async () => {
     try {
-      const res = await api<any[]>("/catalog/categories");
+      const res = await api<Array<{ categoryId: string; name: string; parentId?: string | null }>>(
+        "/catalog/categories"
+      );
       if (Array.isArray(res)) {
-        // Filter top-level or main categories
         setCategories(
           res.map((c) => ({
-            categoryId: c.categoryId,
-            name: c.name,
+            categoryId: String(c.categoryId),
+            name: String(c.name),
+            parentId: c.parentId ? String(c.parentId) : null,
           }))
         );
       }
@@ -210,12 +233,166 @@ export function PosTerminal() {
     }
   }, []);
 
+  // Build 2-tier POS category selector: Row 1 = [All, Root groups (Nam, Nữ)], Row 2 = child categories in tree order
+  const { rootCategories, subCategoriesByGroup, allSubCategories, groupParentIds } = useMemo(() => {
+    const roots = categories.filter((c) => !c.parentId);
+    const childrenMap = new Map<string, typeof categories>();
+    for (const c of categories) {
+      if (!c.parentId) continue;
+      const list = childrenMap.get(c.parentId) ?? [];
+      list.push(c);
+      childrenMap.set(c.parentId, list);
+    }
+    const midGroupIds = new Set<string>();
+    const collectDescendants = (parentId: string) => {
+      const out: typeof categories = [];
+      const visited = new Set<string>();
+      const walk = (pid: string) => {
+        for (const child of childrenMap.get(pid) ?? []) {
+          if (visited.has(child.categoryId)) continue;
+          visited.add(child.categoryId);
+          if ((childrenMap.get(child.categoryId)?.length ?? 0) > 0) {
+            midGroupIds.add(child.categoryId);
+          }
+          out.push(child);
+          walk(child.categoryId);
+        }
+      };
+      walk(parentId);
+      return out;
+    };
+    const byGroup: Record<string, typeof categories> = {};
+    const combined: typeof categories = [];
+    const seenAll = new Set<string>();
+    for (const root of roots) {
+      const desc = collectDescendants(root.categoryId);
+      byGroup[root.categoryId] = desc;
+      for (const item of desc) {
+        if (!seenAll.has(item.categoryId)) {
+          seenAll.add(item.categoryId);
+          combined.push(item);
+        }
+      }
+    }
+    for (const c of categories) {
+      if (c.parentId && !seenAll.has(c.categoryId)) {
+        seenAll.add(c.categoryId);
+        combined.push(c);
+      }
+    }
+    byGroup["ALL"] = combined;
+    return {
+      rootCategories: roots,
+      subCategoriesByGroup: byGroup,
+      allSubCategories: combined,
+      groupParentIds: midGroupIds,
+    };
+  }, [categories]);
+
+  const visibleSubCategories = useMemo(
+    () => subCategoriesByGroup[activeRootGroup] ?? allSubCategories,
+    [subCategoriesByGroup, activeRootGroup, allSubCategories]
+  );
+
+  const updateCategoryScrollArrows = useCallback(() => {
+    const el = categorySliderRef.current;
+    if (!el) {
+      setCanScrollCatLeft(false);
+      setCanScrollCatRight(false);
+      return;
+    }
+    const maxScroll = el.scrollWidth - el.clientWidth;
+    setCanScrollCatLeft(el.scrollLeft > 2);
+    setCanScrollCatRight(maxScroll - el.scrollLeft > 2);
+  }, []);
+
+  useEffect(() => {
+    if (!subCategoryOpen) return;
+    const el = categorySliderRef.current;
+    if (!el) return;
+    updateCategoryScrollArrows();
+    const onScroll = () => updateCategoryScrollArrows();
+    const onWheel = (e: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth) return;
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.preventDefault();
+        el.scrollLeft += e.deltaY;
+      }
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    el.addEventListener("wheel", onWheel, { passive: false });
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(updateCategoryScrollArrows) : null;
+    ro?.observe(el);
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      el.removeEventListener("wheel", onWheel);
+      ro?.disconnect();
+    };
+  }, [subCategoryOpen, visibleSubCategories, splitRatio, updateCategoryScrollArrows]);
+
+  const handleCategoryBarMouseDown = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const el = categorySliderRef.current;
+    if (!el) return;
+    const drag = categoryDragRef.current;
+    drag.down = true;
+    drag.moved = false;
+    drag.suppressClick = false;
+    drag.startX = e.clientX;
+    drag.startScrollLeft = el.scrollLeft;
+
+    const onMouseMove = (ev: MouseEvent) => {
+      if (!drag.down) return;
+      const dx = ev.clientX - drag.startX;
+      if (!drag.moved && Math.abs(dx) > 4) {
+        drag.moved = true;
+        setIsDraggingCategoryBar(true);
+      }
+      if (drag.moved) {
+        ev.preventDefault();
+        el.scrollLeft = drag.startScrollLeft - dx;
+      }
+    };
+
+    const onMouseUp = () => {
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", onMouseUp);
+      if (drag.moved) {
+        drag.suppressClick = true;
+        setTimeout(() => {
+          drag.suppressClick = false;
+        }, 0);
+      }
+      drag.down = false;
+      drag.moved = false;
+      setIsDraggingCategoryBar(false);
+    };
+
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
+  }, []);
+
+  const handleCategoryBarClickCapture = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    if (categoryDragRef.current.suppressClick) {
+      e.preventDefault();
+      e.stopPropagation();
+      categoryDragRef.current.suppressClick = false;
+    }
+  }, []);
+
+  const scrollCategoryBar = useCallback((direction: -1 | 1) => {
+    const el = categorySliderRef.current;
+    if (!el) return;
+    const step = Math.max(220, Math.round(el.clientWidth * 0.65));
+    el.scrollBy({ left: direction * step, behavior: "smooth" });
+  }, []);
+
   // 2. Fetch Products from Database (Public Catalog API from Mobile App)
   const fetchProducts = useCallback(async (catId = selectedCategory, q = searchQuery) => {
     setLoadingProducts(true);
     try {
       const params = new URLSearchParams();
-      params.set("limit", "40");
+      params.set("limit", "100");
       if (catId && catId !== "ALL") params.set("categoryId", catId);
       if (q.trim()) params.set("q", q.trim());
       const res = await api<{ items: any[]; total: number }>(`/catalog/products?${params.toString()}`);
@@ -228,6 +405,23 @@ export function PosTerminal() {
       setLoadingProducts(false);
     }
   }, [selectedCategory, searchQuery]);
+
+  const handleSelectRootGroup = useCallback(
+    (groupId: string) => {
+      if (activeRootGroup === groupId && selectedCategory === groupId && subCategoryOpen) {
+        setSubCategoryOpen(false);
+        return;
+      }
+      setActiveRootGroup(groupId);
+      setSelectedCategory(groupId);
+      setSubCategoryOpen(true);
+      if (categorySliderRef.current) {
+        categorySliderRef.current.scrollLeft = 0;
+      }
+      void fetchProducts(groupId, searchQuery);
+    },
+    [activeRootGroup, selectedCategory, subCategoryOpen, fetchProducts, searchQuery]
+  );
 
   // 3. Fetch Active Shift from Database
   const fetchShift = useCallback(async () => {
@@ -950,33 +1144,7 @@ export function PosTerminal() {
 
         {/* Desktop Action Navigation */}
         <nav className="hidden md:flex ml-auto items-center gap-2" aria-label="Phím tắt POS">
-          <Button
-            variant="outline"
-            className="h-8 rounded-full px-3 text-xs"
-            onClick={() => {
-              setOperationsTab("orders");
-              setPanel("operations");
-            }}
-          >
-            Đơn hàng & Đổi trả
-          </Button>
-
-          <Button
-            variant={pendingCodCount > 0 ? "accent" : "outline"}
-            className="h-8 rounded-full px-3 text-xs gap-1.5"
-            onClick={() => {
-              setOperationsTab("cod");
-              setPanel("operations");
-            }}
-          >
-            <Banknote className="h-3.5 w-3.5" />
-            Nhận COD Shipper
-            {pendingCodCount > 0 && (
-              <span className="rounded-full bg-destructive px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
-                {pendingCodCount}
-              </span>
-            )}
-          </Button>
+          
 
           {SHORTCUTS.map(([k, l]) => (
             <Button
@@ -1015,6 +1183,33 @@ export function PosTerminal() {
           <StaffNotificationPopover role={user.role} />
           <RoleSwitcher />
         </div>
+        <Button
+            variant="outline"
+            className="h-8 rounded-full px-3 text-xs"
+            onClick={() => {
+              setOperationsTab("orders");
+              setPanel("operations");
+            }}
+          >
+            Đơn hàng & Đổi trả
+          </Button>
+
+          <Button
+            variant={pendingCodCount > 0 ? "accent" : "outline"}
+            className="h-8 rounded-full px-3 text-xs gap-1.5"
+            onClick={() => {
+              setOperationsTab("cod");
+              setPanel("operations");
+            }}
+          >
+            <Banknote className="h-3.5 w-3.5" />
+            Nhận COD Shipper
+            {pendingCodCount > 0 && (
+              <span className="rounded-full bg-destructive px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                {pendingCodCount}
+              </span>
+            )}
+          </Button>
       </header>
 
       {/* Main Split Layout: Left Section (Products) & Right Section (Retail Bill) */}
@@ -1071,31 +1266,124 @@ export function PosTerminal() {
             onClose={() => setPosCameraOpen(false)}
           />
 
-          {/* Category Filter Pills (From Database) */}
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
-            <Button
-              variant={selectedCategory === "ALL" ? "default" : "outline"}
-              onClick={() => {
-                setSelectedCategory("ALL");
-                fetchProducts("ALL", searchQuery);
-              }}
-              className="h-8 rounded-full px-3 text-xs shrink-0"
-            >
-              Tất cả ({products.length})
-            </Button>
-            {categories.map((cat) => (
+          {/* Category Filter: Row 1 = All + Root Groups (Nam/Nữ), Row 2 = Draggable Sub-category Slider */}
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button
-                variant={selectedCategory === cat.categoryId ? "default" : "outline"}
-                key={cat.categoryId}
-                onClick={() => {
-                  setSelectedCategory(cat.categoryId);
-                  fetchProducts(cat.categoryId, searchQuery);
-                }}
-                className="h-8 rounded-full px-3 text-xs shrink-0"
+                type="button"
+                variant={activeRootGroup === "ALL" ? "default" : "outline"}
+                onClick={() => handleSelectRootGroup("ALL")}
+                aria-expanded={subCategoryOpen && activeRootGroup === "ALL"}
+                className="h-8 rounded-full px-3.5 text-xs shrink-0 gap-1.5"
               >
-                {cat.name}
+                <span>
+                  Tất cả{allSubCategories.length > 0 ? ` (${allSubCategories.length})` : ""}
+                </span>
+                {activeRootGroup === "ALL" && subCategoryOpen ? (
+                  <ChevronUp className="h-3.5 w-3.5 opacity-80" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5 opacity-70" />
+                )}
               </Button>
-            ))}
+              {rootCategories.map((root) => {
+                const isGroupActive = activeRootGroup === root.categoryId;
+                const isExpanded = isGroupActive && subCategoryOpen;
+                return (
+                  <Button
+                    type="button"
+                    key={root.categoryId}
+                    variant={isGroupActive ? "default" : "outline"}
+                    onClick={() => handleSelectRootGroup(root.categoryId)}
+                    aria-expanded={isExpanded}
+                    className="h-8 rounded-full px-3.5 text-xs shrink-0 gap-1.5"
+                  >
+                    <span>{root.name}</span>
+                    {isExpanded ? (
+                      <ChevronUp className="h-3.5 w-3.5 opacity-80" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5 opacity-70" />
+                    )}
+                  </Button>
+                );
+              })}
+            </div>
+
+            {subCategoryOpen && visibleSubCategories.length > 0 && (
+              <div className="flex items-center gap-1.5 rounded-lg border border-border/80 bg-surface-muted/60 px-1.5 py-1.5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  disabled={!canScrollCatLeft}
+                  onClick={() => scrollCategoryBar(-1)}
+                  aria-label="Cuộn danh mục sang trái"
+                  title="Cuộn sang trái"
+                  className="h-7 w-7 shrink-0 rounded-full bg-surface disabled:opacity-35"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </Button>
+
+                <div
+                  ref={categorySliderRef}
+                  onMouseDown={handleCategoryBarMouseDown}
+                  onClickCapture={handleCategoryBarClickCapture}
+                  className={`flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto select-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${
+                    isDraggingCategoryBar ? "cursor-grabbing" : "cursor-grab"
+                  }`}
+                >
+                  <Button
+                    type="button"
+                    draggable={false}
+                    variant={selectedCategory === activeRootGroup ? "default" : "outline"}
+                    onClick={() => {
+                      setSelectedCategory(activeRootGroup);
+                      void fetchProducts(activeRootGroup, searchQuery);
+                    }}
+                    className="h-7 rounded-full px-3 text-xs shrink-0"
+                  >
+                    {activeRootGroup === "ALL"
+                      ? "Tất cả sản phẩm"
+                      : `Tất cả ${rootCategories.find((r) => r.categoryId === activeRootGroup)?.name ?? ""}`}
+                  </Button>
+                  {visibleSubCategories.map((cat) => {
+                    const isMidGroup = groupParentIds.has(cat.categoryId);
+                    const isSelected = selectedCategory === cat.categoryId;
+                    return (
+                      <Button
+                        type="button"
+                        draggable={false}
+                        key={cat.categoryId}
+                        variant={isSelected ? "default" : "outline"}
+                        onClick={() => {
+                          setSelectedCategory(cat.categoryId);
+                          void fetchProducts(cat.categoryId, searchQuery);
+                        }}
+                        className={`h-7 rounded-full px-3 text-xs shrink-0 ${
+                          !isSelected && isMidGroup
+                            ? "border-accent/50 bg-accent-subtle/40 font-semibold text-foreground"
+                            : ""
+                        }`}
+                      >
+                        {cat.name}
+                      </Button>
+                    );
+                  })}
+                </div>
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  disabled={!canScrollCatRight}
+                  onClick={() => scrollCategoryBar(1)}
+                  aria-label="Cuộn danh mục sang phải"
+                  title="Cuộn sang phải"
+                  className="h-7 w-7 shrink-0 rounded-full bg-surface disabled:opacity-35"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+              </div>
+            )}
           </div>
 
           {/* Parked Orders Bar (if any) */}

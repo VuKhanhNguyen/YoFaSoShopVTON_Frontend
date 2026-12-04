@@ -204,13 +204,15 @@ async function ensureAndroidChannels() {
         name: ch.name,
         importance: ch.importance,
         lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
-        sound: "default",
+        // Omit `sound` to use Android's default sound without triggering expo-notifications' res/raw/default lookup error
         enableVibrate: true,
         showBadge: true,
         enableLights: true,
         vibrationPattern: [0, 220, 180, 220],
         lightColor: "#C9A227",
-      }).catch(() => {}),
+      }).catch((err) => {
+        if (__DEV__) console.warn(`[Push] Failed to configure channel ${ch.id}:`, err);
+      }),
     ),
   );
 }
