@@ -956,7 +956,7 @@ export default function ProductDetailScreen() {
             isSoldOut
               ? "Hết hàng"
               : atMaxStock
-              ? `Đã đạt tối đa tồn kho (${maxQty})`
+              ? `Đã đạt tối đa, không thể đặt thêm`
               : "Thêm vào giỏ hàng"
           }
           accessibilityState={{ disabled: isSoldOut || atMaxStock || busy }}
