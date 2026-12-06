@@ -1625,8 +1625,8 @@ export function AdminOperations({
             {(
               [
                 ["ALL_CUSTOMERS", "Tất cả khách hàng"],
-                ["CUSTOMER", "Hội viên App (VT002)"],
-                ["WALK_IN", "Khách vãng lai (VT006)"],
+                ["CUSTOMER", "Hội viên App"],
+                ["WALK_IN", "Khách vãng lai"],
               ] as const
             ).map(([roleKey, label]) => (
               <Button

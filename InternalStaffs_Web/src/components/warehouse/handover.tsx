@@ -295,7 +295,7 @@ function Handover({
     if (handoverMode === "internal" && !shipper) return;
     if (handoverMode === "carrier") {
       if (!carrierId) {
-        setError("Vui lòng chọn đối tác vận chuyển (3PL).");
+        setError("Vui lòng chọn đối tác vận chuyển.");
         return;
       }
       if (!externalTrackingCode.trim()) {
@@ -349,7 +349,7 @@ function Handover({
         cashConfirmed: true,
         collectedMethod: "CARRIER_3PL",
       });
-      pushToast({ tone: "success", title: `Đã xác nhận 3PL giao hoàn tất đơn #${orderId}` });
+      pushToast({ tone: "success", title: `Đã xác nhận giao hoàn tất đơn #${orderId}` });
       onRefresh?.();
     } catch (e: unknown) {
       pushToast({ tone: "error", title: e instanceof Error ? e.message : "Không thể xác nhận hoàn tất." });
@@ -363,9 +363,9 @@ function Handover({
     try {
       await api(`/staff/orders/${encodeURIComponent(orderId)}/delivery-failed`, "POST", {
         reason: "KHACH_TU_CHOI",
-        note: "Đối tác vận chuyển (3PL) báo hoàn hàng về kho YoFaSo.",
+        note: "Đối tác vận chuyển báo hoàn hàng về kho YoFaSo.",
       });
-      pushToast({ tone: "warning", title: `Đã ghi nhận 3PL hoàn đơn #${orderId} về kho` });
+      pushToast({ tone: "warning", title: `Đã ghi nhận hoàn đơn #${orderId} về kho` });
       onRefresh?.();
     } catch (e: unknown) {
       pushToast({ tone: "error", title: e instanceof Error ? e.message : "Không thể cập nhật hoàn hàng." });
@@ -422,7 +422,7 @@ function Handover({
                   : "text-muted-foreground hover:text-foreground"
               }`}
             >
-              <Building2 className="h-3.5 w-3.5" /> Đối tác 3PL / Đội xe ({carriers.length})
+              <Building2 className="h-3.5 w-3.5" /> Đối tác / Đội xe ({carriers.length})
             </button>
           </div>
         </div>
@@ -474,10 +474,10 @@ function Handover({
         ) : (
           <div className="space-y-3">
             {loadingCarriers ? (
-              <p className="text-xs text-muted-foreground">Đang tải danh sách đối tác 3PL…</p>
+              <p className="text-xs text-muted-foreground">Đang tải danh sách đối tác…</p>
             ) : carriers.length === 0 ? (
               <p className="rounded-lg border border-dashed border-border p-3 text-xs text-muted-foreground">
-                Chưa có đối tác 3PL nào đang hợp tác. Quản trị viên có thể thêm ở mục Nhân sự &amp; RBAC → Đối tác vận chuyển.
+                Chưa có đối tác  nào đang hợp tác. Quản trị viên có thể thêm ở mục Nhân sự → Đối tác vận chuyển.
               </p>
             ) : (
               <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
@@ -503,7 +503,7 @@ function Handover({
             )}
             <div>
               <label className="text-xs font-semibold text-foreground" htmlFor="wh-ext-tracking">
-                Mã vận đơn đối tác 3PL / Số phiếu gửi xe (bắt buộc)
+                Mã vận đơn đối tác / Số phiếu gửi xe (bắt buộc)
               </label>
               <input
                 id="wh-ext-tracking"
@@ -578,7 +578,7 @@ function Handover({
               [
                 ["all", `Tất cả (${ready.length})`],
                 ["danang", `Nội thành Đà Nẵng (${daNangReadyCount})`],
-                ["province", `Ngoại tỉnh / 3PL (${provinceReadyCount})`],
+                ["province", `Ngoại tỉnh (${provinceReadyCount})`],
               ] as const
             ).map(([k, label]) => (
               <button
@@ -724,7 +724,7 @@ function Handover({
               Kiện đã bàn giao đang trên đường ({inTransit.length})
             </p>
             <p className="text-[11px] text-muted-foreground">
-              Đơn giao qua <b>Đối tác 3PL</b> có thể cập nhật trực tiếp <b>Hoàn tất giao</b> hoặc <b>Hoàn hàng</b> ngay tại đây khi hãng báo kết quả.
+              Đơn giao qua <b>Đối tác</b> có thể cập nhật trực tiếp <b>Hoàn tất giao</b> hoặc <b>Hoàn hàng</b> ngay tại đây khi hãng báo kết quả.
             </p>
           </div>
           <div className="divide-y divide-border rounded-lg border border-border">

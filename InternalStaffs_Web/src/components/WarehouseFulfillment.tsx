@@ -184,7 +184,7 @@ export function WarehouseFulfillment() {
         <div className="hidden sm:block">
           <h1 className="font-editorial text-2xl sm:text-3xl">Trung tâm điều phối kho YoFaSo</h1>
           <p className="mt-1 text-xs sm:text-sm text-muted-foreground">
-            Thủ kho chỉ thấy mã đơn, SKU, tên hàng, size, màu và tọa độ kệ — giá bán &amp; doanh thu bị ẩn theo phân quyền RBAC.
+            Thủ kho chỉ thấy mã đơn, SKU, tên hàng, size, màu và tọa độ kệ — giá bán &amp; doanh thu bị ẩn theo phân quyền.
           </p>
         </div>
 

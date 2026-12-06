@@ -792,11 +792,11 @@ export function Governance({
       if (editingCarrier) {
         await api(`/admin/carriers/${encodeURIComponent(editingCarrier.id)}`, "PUT", payload);
         pushToast({ tone: "success", title: `Đã cập nhật đối tác ${carrierName.trim()}` });
-        log(`Cập nhật đối tác 3PL ${carrierName.trim()}`, `Mã ${editingCarrier.id}`);
+        log(`Cập nhật đối tác ${carrierName.trim()}`, `Mã ${editingCarrier.id}`);
       } else {
         await api("/admin/carriers", "POST", payload);
         pushToast({ tone: "success", title: `Đã thêm đối tác vận chuyển ${carrierName.trim()}` });
-        log(`Thêm đối tác 3PL ${carrierName.trim()}`, `Phạm vi ${carrierServiceType}`);
+        log(`Thêm đối tác ${carrierName.trim()}`, `Phạm vi ${carrierServiceType}`);
       }
       setCarrierModalOpen(false);
       setEditingCarrier(null);
@@ -932,14 +932,14 @@ export function Governance({
       <PageHeading
         eyebrow="Quản trị · Phê duyệt & Kiểm toán"
         title="Phê duyệt vận hành & phân quyền hệ thống"
-        detail="Đối soát kết ca POS, kiểm kê kho, quản trị sổ nhân sự RBAC và nhật ký kiểm toán"
+        detail="Đối soát kết ca POS, kiểm kê kho, quản trị sổ nhân sự và nhật ký kiểm toán"
       />
 
       <SubTabs
         tabs={[
           { key: "shift", label: "Duyệt kết ca POS" },
           { key: "stock", label: "Duyệt kiểm kê kho" },
-          { key: "staff", label: "Nhân sự & RBAC" },
+          { key: "staff", label: "Nhân sự" },
           { key: "logs", label: "Nhật ký kiểm toán" },
         ]}
         active={view}
@@ -1532,7 +1532,7 @@ export function Governance({
               }`}
             >
               <Truck className="h-3.5 w-3.5" />
-              Đối tác vận chuyển (3PL) ({carriers.length})
+              Đối tác vận chuyển ({carriers.length})
             </button>
           </div>
 
@@ -1540,7 +1540,7 @@ export function Governance({
           <>
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="font-semibold">Quản lý nhân sự & Phân quyền RBAC</h2>
+              <h2 className="font-semibold">Quản lý nhân sự & Phân quyền</h2>
               <p className="mt-1 text-xs text-muted-foreground">
                 Quản trị viên có toàn quyền Thêm, Sửa thông tin cá nhân, gán tuyến giao Shipper, Khóa/Mở, Xóa nhân viên và Đổi mật khẩu dùm qua mã xác thực OTP.
               </p>
@@ -1733,7 +1733,7 @@ export function Governance({
           <>
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="font-semibold">Đối tác vận chuyển &amp; Đội xe giao hàng ngoài (3PL)</h2>
+              <h2 className="font-semibold">Đối tác vận chuyển &amp; Đội xe giao hàng ngoài</h2>
               <p className="mt-1 text-xs text-muted-foreground">
                 Quản lý hãng vận chuyển (GHN, GHTK, Viettel Post, đội xe gom hàng liên tỉnh) để Kho bàn giao đơn ngoại tỉnh kèm mã vận đơn mà không cần tạo tài khoản shipper lẻ.
               </p>
@@ -1754,7 +1754,7 @@ export function Governance({
                 }}
               >
                 <Plus />
-                Thêm đối tác 3PL
+                Thêm đối tác
               </Button>
             </div>
           </div>
@@ -2774,7 +2774,7 @@ export function Governance({
         <Dialog open onOpenChange={(open) => !open && setCarrierModalOpen(false)}>
           <DialogContent className="max-w-lg">
             <DialogTitle>
-              {editingCarrier ? `Chỉnh sửa đối tác ${editingCarrier.name}` : "Thêm đối tác vận chuyển (3PL)"}
+              {editingCarrier ? `Chỉnh sửa đối tác ${editingCarrier.name}` : "Thêm đối tác vận chuyển"}
             </DialogTitle>
             <DialogDescription>
               Đơn vị vận chuyển ngoài hoặc đội xe gom hàng hợp tác để Kho bàn giao đơn ngoại tỉnh kèm mã vận đơn.
