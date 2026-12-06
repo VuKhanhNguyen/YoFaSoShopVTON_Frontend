@@ -9,6 +9,8 @@ import { cashChange, orderDue, type Method, type Order } from "@/lib/pos-workflo
 import { vnd } from "@/lib/pos";
 import { exportReceiptPdf } from "@/lib/receipt-pdf";
 import { pushToast } from "@/lib/feedback";
+import { usePersistedState } from "@/hooks/use-persisted-state";
+import { useAuth } from "@/lib/auth";
 
 export function Payment({
   draft,
@@ -23,23 +25,29 @@ export function Payment({
 }) {
   const due = orderDue(draft);
   const isZeroDue = due <= 0;
+  const isZeroByPoints = isZeroDue && draft.pointsUsed > 0;
   const vietQrBlocked = due > 0 && due < 10000;
-  const [method, setMethod] = useState<Method>(isZeroDue ? "POINTS" : "CASH");
-  const [tendered, setTendered] = useState("");
+  const { user } = useAuth();
+  const [method, setMethod] = useState<Method>(isZeroByPoints ? "POINTS" : "CASH");
+  const [tendered, setTendered, tenderedMeta] = usePersistedState<string>(
+    "pos:payment:tendered",
+    "",
+    { userId: user?.code, enabled: Boolean(user?.code) },
+  );
   const [received, setReceived] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [completed, setCompleted] = useState<Order | null>(null);
   const [downloading, setDownloading] = useState(false);
 
   useEffect(() => {
-    if (isZeroDue && method !== "POINTS") {
+    if (isZeroByPoints && method !== "POINTS") {
       setMethod("POINTS");
-    } else if (!isZeroDue && method === "POINTS") {
+    } else if (!isZeroByPoints && method === "POINTS") {
       setMethod("CASH");
     } else if (vietQrBlocked && method === "QR") {
       setMethod("CASH");
     }
-  }, [isZeroDue, vietQrBlocked, method]);
+  }, [isZeroByPoints, vietQrBlocked, method]);
 
   const handleAutoPrint = async (orderToPrint: Order) => {
     if (downloading) return;
@@ -92,9 +100,15 @@ export function Payment({
     if (submitting) return;
     setSubmitting(true);
     try {
-      const effectiveMethod: Method = isZeroDue ? "POINTS" : method;
-      const res = await onComplete(effectiveMethod, effectiveMethod === "CASH" ? cash : due);
-      if (res) setCompleted(res);
+      const effectiveMethod: Method = isZeroByPoints ? "POINTS" : isZeroDue ? "CASH" : method;
+      const res = await onComplete(
+        effectiveMethod,
+        isZeroDue ? 0 : effectiveMethod === "CASH" ? cash : due
+      );
+      if (res) {
+        tenderedMeta.clear();
+        setCompleted(res);
+      }
     } catch {
       // Handled by caller toast
     } finally {
@@ -156,7 +170,7 @@ export function Payment({
         {isZeroDue ? (
           <Button variant="default" aria-pressed className="h-12 justify-start gap-2" disabled={submitting}>
             <Sparkles className="h-4 w-4" />
-            Điểm thưởng (0 đ)
+            {isZeroByPoints ? "Điểm thưởng (0 đ)" : "Ưu đãi 100% (0 đ)"}
           </Button>
         ) : (
           (
@@ -206,7 +220,9 @@ export function Payment({
           <div className="space-y-3 rounded-xl border border-success/40 bg-success-subtle/60 p-5 text-sm">
             <div className="flex items-center gap-2 font-bold text-success">
               <Sparkles className="h-5 w-5" />
-              Thanh toán 100% bằng ưu đãi &amp; điểm thưởng (0 đ)
+              {isZeroByPoints
+                ? "Đã khấu trừ 100% bằng điểm thưởng & ưu đãi (0 đ)"
+                : "Ưu đãi đã giảm 100% giá trị hóa đơn (0 đ)"}
             </div>
             <p className="text-xs text-muted-foreground">
               Hóa đơn đã được khấu trừ toàn bộ về 0 đ (không cần thu tiền mặt hay tạo mã VietQR). Bấm xác nhận để ghi nhận đơn và xuất hóa đơn ngay.

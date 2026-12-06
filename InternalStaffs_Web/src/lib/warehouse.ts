@@ -45,6 +45,10 @@ export interface WhOrder {
   placedAt: string;
   shipper: string;
   shipperId?: string;
+  carrierId?: string | null;
+  carrierName?: string | null;
+  externalTrackingCode?: string | null;
+  carrierTrackingUrl?: string | null;
   payment: "VIETQR" | "COD";
   cod: number;
   receiver: string;

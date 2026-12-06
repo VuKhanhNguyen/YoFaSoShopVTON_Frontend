@@ -6,6 +6,8 @@ import { buildPickList, countItems, type WhOrder, type WhStatus } from "@/lib/wa
 import { exportPickListPdf } from "@/lib/receipt-pdf";
 import { pushToast } from "@/lib/feedback";
 import { vnLabel } from "@/lib/vietnamese-labels";
+import { usePersistedState } from "@/hooks/use-persisted-state";
+import { useAuth } from "@/lib/auth";
 
 const STATUS_LABEL: Record<WhStatus, { label: string; cls: string }> = {
   CHO_XAC_NHAN: { label: "Chờ nhặt hàng", cls: "bg-warning-subtle text-warning" },
@@ -35,9 +37,10 @@ export function PickListBoard({
   onPrint?: () => void;
   onGoPack?: () => void;
 }) {
-  const [selected, setSelected] = useState<string[]>([]);
+  const { user } = useAuth();
+  const [selected, setSelected] = usePersistedState<string[]>("wh:pick-selected", [], { userId: user?.code });
   const [showPick, setShowPick] = useState(false);
-  const [picked, setPicked] = useState<string[]>([]);
+  const [picked, setPicked] = usePersistedState<string[]>("wh:pick-checked", [], { userId: user?.code });
   const [downloading, setDownloading] = useState(false);
   const [filterMode, setFilterMode] = useState<"ready" | "all">("ready");
 

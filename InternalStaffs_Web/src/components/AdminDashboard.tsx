@@ -16,6 +16,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { StaffHeader } from "@/components/staff-header";
 import { useAuth, useRequireAuth } from "@/lib/auth";
+import { usePersistedState } from "@/hooks/use-persisted-state";
 import { useStaffNotifications } from "@/lib/notification-context";
 import { api } from "@/lib/api";
 import {
@@ -82,7 +83,10 @@ export function AdminDashboard({ initialTab = "finance" }: { initialTab?: Tab })
   const { chatPingCount } = useStaffNotifications();
   const router = useRouter();
 
-  const [tab, setTab] = useState<Tab>(initialTab);
+  const [tab, setTab] = usePersistedState<Tab>("admin:tab", initialTab, {
+    userId: user?.code,
+    enabled: Boolean(authorized && user?.code),
+  });
   const [opsView, setOpsView] = useState<OpsView | undefined>(undefined);
   const [opsOrder, setOpsOrder] = useState<string | null>(null);
   const [govView, setGovView] = useState<GovView | undefined>(undefined);

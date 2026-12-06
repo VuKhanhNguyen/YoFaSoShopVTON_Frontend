@@ -36,6 +36,9 @@ import { vnd } from "@/lib/pos";
 import { api, catalogImage } from "@/lib/api";
 import { pushToast } from "@/lib/feedback";
 import { vnLabel } from "@/lib/vietnamese-labels";
+import { matchesAny } from "@/lib/search";
+import { usePersistedState } from "@/hooks/use-persisted-state";
+import { useAuth } from "@/lib/auth";
 import { Badge, Confirm, Field, PageHeading, SubTabs, TablePagination, inputClass } from "./shared";
 
 type View = "orders" | "vouchers" | "reviews" | "customers";
@@ -110,18 +113,36 @@ export function AdminOperations({
   initialView?: View;
   highlightOrderId?: string | null;
 }) {
+  const { user } = useAuth();
   const [view, setView] = useState<View>(initialView || "orders");
   const [channel, setChannel] = useState("ALL");
   const [status, setStatus] = useState("ALL");
   const [search, setSearch] = useState(highlightOrderId || "");
 
-  // Admin Broadcast Notification Dialog
+  // Admin Broadcast Notification Dialog (persisted draft across F5)
   const [broadcastOpen, setBroadcastOpen] = useState(false);
-  const [broadcastTitle, setBroadcastTitle] = useState("");
-  const [broadcastContent, setBroadcastContent] = useState("");
-  const [broadcastType, setBroadcastType] = useState<"KHUYEN_MAI" | "HE_THONG">("KHUYEN_MAI");
-  const [broadcastTier, setBroadcastTier] = useState<"ALL" | "DONG" | "BAC" | "VANG" | "KIM_CUONG">("ALL");
-  const [broadcastLink, setBroadcastLink] = useState("/promotions");
+  const [broadcastDraft, setBroadcastDraft, { clear: clearBroadcastDraft }] = usePersistedState<{
+    title: string;
+    content: string;
+    type: "KHUYEN_MAI" | "HE_THONG";
+    tier: "ALL" | "DONG" | "BAC" | "VANG" | "KIM_CUONG";
+    link: string;
+  }>(
+    "admin:broadcast-draft",
+    { title: "", content: "", type: "KHUYEN_MAI", tier: "ALL", link: "/promotions" },
+    { userId: user?.code },
+  );
+  const broadcastTitle = broadcastDraft.title;
+  const broadcastContent = broadcastDraft.content;
+  const broadcastType = broadcastDraft.type;
+  const broadcastTier = broadcastDraft.tier;
+  const broadcastLink = broadcastDraft.link;
+  const setBroadcastTitle = (title: string) => setBroadcastDraft((prev) => ({ ...prev, title }));
+  const setBroadcastContent = (content: string) => setBroadcastDraft((prev) => ({ ...prev, content }));
+  const setBroadcastType = (type: "KHUYEN_MAI" | "HE_THONG") => setBroadcastDraft((prev) => ({ ...prev, type }));
+  const setBroadcastTier = (tier: "ALL" | "DONG" | "BAC" | "VANG" | "KIM_CUONG") =>
+    setBroadcastDraft((prev) => ({ ...prev, tier }));
+  const setBroadcastLink = (link: string) => setBroadcastDraft((prev) => ({ ...prev, link }));
   const [broadcastSending, setBroadcastSending] = useState(false);
 
   const handleSendBroadcast = async (e: React.FormEvent) => {
@@ -155,8 +176,7 @@ export function AdminOperations({
         `${title} (${res.sentCount} khách hàng · ${broadcastTier === "ALL" ? "Toàn bộ" : `Hạng ${vnLabel(broadcastTier)}`})`,
       );
       setBroadcastOpen(false);
-      setBroadcastTitle("");
-      setBroadcastContent("");
+      clearBroadcastDraft();
     } catch (err) {
       pushToast({
         tone: "error",
@@ -175,22 +195,30 @@ export function AdminOperations({
   const [error, setError] = useState("");
 
   const [newVoucher, setNewVoucher] = useState(false);
-  const [draft, setDraft] = useState<AdminVoucher>({
-    code: "",
-    name: "",
-    kind: "PERCENT",
-    value: 10,
-    minimum: 500000,
-    cap: 100000,
-    quantity: 100,
-    used: 0,
-    expires: "2026-10-31",
-  });
+  const [draft, setDraft, { clear: clearVoucherDraft }] = usePersistedState<AdminVoucher>(
+    "admin:voucher-draft",
+    {
+      code: "",
+      name: "",
+      kind: "PERCENT",
+      value: 10,
+      minimum: 500000,
+      cap: 100000,
+      quantity: 100,
+      used: 0,
+      expires: "2026-10-31",
+    },
+    { userId: user?.code },
+  );
 
   const [photo, setPhoto] = useState(false);
   const [currentPhoto, setCurrentPhoto] = useState<string | null>(null);
   const [replySaved, setReplySaved] = useState<string | null>(null);
-  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [replyDrafts, setReplyDrafts] = usePersistedState<Record<string, string>>(
+    "admin:review-replies",
+    {},
+    { userId: user?.code },
+  );
   const [savingReviewId, setSavingReviewId] = useState<string | null>(null);
   const [aiAssistingId, setAiAssistingId] = useState<string | null>(null);
   const [reviewAiMap, setReviewAiMap] = useState<
@@ -711,7 +739,7 @@ export function AdminOperations({
     (o) =>
       (channel === "ALL" || channel === o.channel) &&
       (status === "ALL" || status === o.status) &&
-      `${o.id} ${o.customer} ${o.phone}`.toLowerCase().includes(search.toLowerCase())
+      matchesAny(search, o.id, o.customer, o.phone, o.address)
   );
 
   const totalOrderPages = Math.max(1, Math.ceil(filtered.length / ORDER_PAGE_SIZE));
@@ -771,7 +799,7 @@ export function AdminOperations({
     const vStatus = getVoucherStatus(v);
     const matchStatus = voucherStatusFilter === "ALL" || vStatus === voucherStatusFilter;
     const matchKind = voucherKindFilter === "ALL" || v.kind === voucherKindFilter;
-    const matchSearch = `${v.code} ${v.name}`.toLowerCase().includes(voucherSearch.toLowerCase());
+    const matchSearch = matchesAny(voucherSearch, v.code, v.name);
     return matchStatus && matchKind && matchSearch;
   });
 
@@ -789,9 +817,7 @@ export function AdminOperations({
       reviewVerifiedFilter === "ALL" ||
       (reviewVerifiedFilter === "VERIFIED" && r.verified) ||
       (reviewVerifiedFilter === "UNVERIFIED" && !r.verified);
-    const matchSearch = `${r.customer} ${r.product} ${r.comment} ${r.lineId} ${r.orderId || ""}`
-      .toLowerCase()
-      .includes(reviewSearch.toLowerCase());
+    const matchSearch = matchesAny(reviewSearch, r.customer, r.product, r.comment, r.lineId, r.orderId);
 
     const reviewDate = r.createdAt ? r.createdAt.slice(0, 10) : "";
     const matchStartDate = !reviewStartDate || (Boolean(reviewDate) && reviewDate >= reviewStartDate);
@@ -809,9 +835,7 @@ export function AdminOperations({
 
   const filteredCustomers = customers.filter((c) => {
     const matchFilter = customerStatusFilter === "ALL" || c.status === customerStatusFilter;
-    const matchSearch = `${c.username} ${c.fullName} ${c.phone} ${c.email}`
-      .toLowerCase()
-      .includes(customerSearch.toLowerCase());
+    const matchSearch = matchesAny(customerSearch, c.username, c.fullName, c.phone, c.email);
     return matchFilter && matchSearch;
   });
 
@@ -1442,6 +1466,11 @@ export function AdminOperations({
                         if (ok) {
                           log(`Phản hồi đánh giá ${r.id}`, replyText);
                           setReplySaved(r.id);
+                          setReplyDrafts((prev) => {
+                            const next = { ...prev };
+                            delete next[r.id];
+                            return next;
+                          });
                         }
                       }}
                     >
@@ -2024,7 +2053,7 @@ export function AdminOperations({
                 )}
               <Button
                 variant="destructive"
-                disabled={["DA_HUY", "HOAN_TAT"].includes(selected.status)}
+                disabled={["DA_HUY", "HOAN_TAT", "DANG_GIAO_HANG", "TRA_HANG"].includes(selected.status)}
                 onClick={() => {
                   if (!note.trim()) {
                     setError("Nhập lý do hủy đơn.");
@@ -2204,6 +2233,7 @@ export function AdminOperations({
                   await loadVouchers();
                   log(`Tạo voucher ${draft.code}`, draft.name);
                   pushToast({ tone: "success", title: `Đã phát hành voucher ${draft.code}` });
+                  clearVoucherDraft();
                   setNewVoucher(false);
                 } catch (err) {
                   const msg = err instanceof Error ? err.message : "Không thể phát hành voucher.";
@@ -2383,7 +2413,7 @@ export function AdminOperations({
               Phát thông báo hàng loạt (Broadcast)
             </DialogTitle>
             <DialogDescription>
-              Lưu vào bảng <code>ThongBao</code>, đồng bộ realtime và gửi Push Notification tới app khách hàng.
+              Gửi thông báo tới app khách hàng.
             </DialogDescription>
             <form onSubmit={handleSendBroadcast} className="space-y-3 pt-1">
               <div className="grid grid-cols-2 gap-3">

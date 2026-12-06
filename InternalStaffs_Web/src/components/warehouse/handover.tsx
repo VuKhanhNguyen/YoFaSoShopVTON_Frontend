@@ -1,13 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Building2,
   Camera,
   Check,
   CheckCircle2,
+  ExternalLink,
   PackageCheck,
   Plus,
   RotateCcw,
   ScanBarcode,
+  Search,
+  Sparkles,
   Trash2,
   Truck,
   Undo2,
@@ -19,6 +23,9 @@ import { type WhOrder } from "@/lib/warehouse";
 import { vnd } from "@/lib/pos";
 import { api } from "@/lib/api";
 import { useResource } from "@/hooks/use-resource";
+import { usePersistedState } from "@/hooks/use-persisted-state";
+import { useAuth } from "@/lib/auth";
+import { matchesAny, normalizeSearchText } from "@/lib/search";
 import { pushToast } from "@/lib/feedback";
 import { vnLabel } from "@/lib/vietnamese-labels";
 import { PrintStockSlip } from "./print-slip";
@@ -28,6 +35,32 @@ interface ShipperItem {
   name: string;
   phone: string;
   route: string;
+  serviceAreas?: string;
+  activeOrdersCount?: number;
+}
+
+interface CarrierItem {
+  id: string;
+  name: string;
+  serviceType: string;
+  contactPhone?: string;
+  trackingUrlTemplate?: string;
+  active: boolean;
+}
+
+function isDaNangAddress(address?: string): boolean {
+  const n = normalizeSearchText(address || "");
+  return n.includes("da nang") || n.includes("hai chau") || n.includes("thanh khe") || n.includes("son tra") || n.includes("ngu hanh son") || n.includes("lien chieu") || n.includes("cam le") || n.includes("hoa vang");
+}
+
+function shipperMatchesAddress(serviceAreas: string | undefined, address: string | undefined): boolean {
+  if (!serviceAreas || !address) return false;
+  const addr = normalizeSearchText(address);
+  return serviceAreas
+    .split(/[,;|/]+/)
+    .map((s) => normalizeSearchText(s))
+    .filter((s) => s.length >= 2)
+    .some((area) => addr.includes(area));
 }
 
 interface DamagedInventoryItem {
@@ -110,23 +143,44 @@ function Handover({
   orders: WhOrder[];
   onRefresh?: () => void;
 }) {
+  const { user } = useAuth();
   const { data: dbShippers, loading: loadingShippers } = useResource<ShipperItem[]>("/staff/shippers");
+  const { data: dbCarriers, loading: loadingCarriers } = useResource<CarrierItem[]>("/staff/carriers");
   const shippers = dbShippers ?? [];
+  const carriers = (dbCarriers ?? []).filter((c) => c.active !== false);
 
   const ready = orders.filter(
     (o) =>
       o.status === "CHO_SHIPPER" ||
-      (o.status === "DANG_DONG_GOI" && (!o.shipperId || o.shipper === "Chưa phân công")),
+      (o.status === "DANG_DONG_GOI" && !o.carrierId && (!o.shipperId || o.shipper === "Chưa phân công")),
   );
   const inTransit = orders.filter((o) => o.status === "DANG_GIAO_HANG");
 
-  const [shipper, setShipper] = useState<string>("");
+  const [handoverMode, setHandoverMode] = usePersistedState<"internal" | "carrier">(
+    "wh:handover-mode",
+    "internal",
+    { userId: user?.code },
+  );
+  const [zoneFilter, setZoneFilter] = useState<"all" | "danang" | "province">("all");
+  const [readySearch, setReadySearch] = useState("");
+  const [shipper, setShipper] = usePersistedState<string>("wh:handover-shipper", "", { userId: user?.code });
+  const [carrierId, setCarrierId] = usePersistedState<string>("wh:handover-carrier", "", { userId: user?.code });
+  const [externalTrackingCode, setExternalTrackingCode, { clear: clearTrackingCode }] = usePersistedState<string>(
+    "wh:handover-tracking",
+    "",
+    { userId: user?.code },
+  );
   const [code, setCode] = useState("");
-  const [scanned, setScanned] = useState<string[]>([]);
+  const [scanned, setScanned, { clear: clearScanned }] = usePersistedState<string[]>(
+    "wh:handover-scanned",
+    [],
+    { userId: user?.code },
+  );
   const [error, setError] = useState("");
   const [lastBatchInfo, setLastBatchInfo] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [recallingId, setRecallingId] = useState<string | null>(null);
+  const [updating3plId, setUpdating3plId] = useState<string | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
   const scanRef = useRef<HTMLInputElement>(null);
 
@@ -134,7 +188,25 @@ function Handover({
     if (shippers[0]?.id && !shippers.some((s) => s.id === shipper)) {
       setShipper(shippers[0].id);
     }
-  }, [shippers, shipper]);
+  }, [shippers, shipper, setShipper]);
+
+  useEffect(() => {
+    if (carriers[0]?.id && !carriers.some((c) => c.id === carrierId)) {
+      setCarrierId(carriers[0].id);
+    }
+  }, [carriers, carrierId, setCarrierId]);
+
+  const filteredReady = useMemo(() => {
+    return ready.filter((o) => {
+      if (zoneFilter === "danang" && !isDaNangAddress(o.address)) return false;
+      if (zoneFilter === "province" && isDaNangAddress(o.address)) return false;
+      if (readySearch.trim() && !matchesAny(readySearch, o.id, o.receiver, o.phone, o.address)) return false;
+      return true;
+    });
+  }, [ready, zoneFilter, readySearch]);
+
+  const daNangReadyCount = useMemo(() => ready.filter((o) => isDaNangAddress(o.address)).length, [ready]);
+  const provinceReadyCount = ready.length - daNangReadyCount;
 
   useEffect(() => {
     scanRef.current?.focus();
@@ -216,15 +288,32 @@ function Handover({
 
   const scannedOrders = ready.filter((o) => scanned.includes(o.id));
   const shipperInfo = shippers.find((s) => s.id === shipper) ?? shippers[0];
+  const carrierInfo = carriers.find((c) => c.id === carrierId) ?? carriers[0];
 
   const confirm = async () => {
-    if (scannedOrders.length === 0 || !shipper) return;
+    if (scannedOrders.length === 0) return;
+    if (handoverMode === "internal" && !shipper) return;
+    if (handoverMode === "carrier") {
+      if (!carrierId) {
+        setError("Vui lòng chọn đối tác vận chuyển (3PL).");
+        return;
+      }
+      if (!externalTrackingCode.trim()) {
+        setError("Vui lòng nhập mã vận đơn của hãng (VD: GHN123456) trước khi bàn giao.");
+        return;
+      }
+    }
     setSaving(true);
+    setError("");
     const failed: string[] = [];
     let successCount = 0;
     for (const o of scannedOrders) {
       try {
-        await api(`/staff/orders/${o.id}/assign`, "POST", { shipperId: shipper });
+        const body =
+          handoverMode === "carrier"
+            ? { carrierId, externalTrackingCode: externalTrackingCode.trim() }
+            : { shipperId: shipper };
+        await api(`/staff/orders/${o.id}/assign`, "POST", body);
         successCount++;
       } catch (e: unknown) {
         failed.push(o.id);
@@ -235,13 +324,54 @@ function Handover({
       }
     }
     setSaving(false);
-    setScanned(failed);
+    if (failed.length === 0) {
+      clearScanned();
+      if (handoverMode === "carrier") clearTrackingCode();
+    } else {
+      setScanned(failed);
+    }
     if (successCount > 0) {
-      const msg = `Đã bàn giao ${successCount} kiện cho ${shipperInfo?.name || shipper} — trạng thái chuyển sang Đang giao hàng.`;
+      const targetName =
+        handoverMode === "carrier"
+          ? `${carrierInfo?.name || carrierId} (MVĐ: ${externalTrackingCode.trim()})`
+          : shipperInfo?.name || shipper;
+      const msg = `Đã bàn giao ${successCount} kiện cho ${targetName} — trạng thái chuyển sang Đang giao hàng.`;
       setLastBatchInfo(msg);
       pushToast({ tone: "success", title: msg });
     }
     onRefresh?.();
+  };
+
+  const handle3plDeliver = async (orderId: string) => {
+    setUpdating3plId(orderId);
+    try {
+      await api(`/staff/orders/${encodeURIComponent(orderId)}/deliver`, "POST", {
+        cashConfirmed: true,
+        collectedMethod: "CARRIER_3PL",
+      });
+      pushToast({ tone: "success", title: `Đã xác nhận 3PL giao hoàn tất đơn #${orderId}` });
+      onRefresh?.();
+    } catch (e: unknown) {
+      pushToast({ tone: "error", title: e instanceof Error ? e.message : "Không thể xác nhận hoàn tất." });
+    } finally {
+      setUpdating3plId(null);
+    }
+  };
+
+  const handle3plFail = async (orderId: string) => {
+    setUpdating3plId(orderId);
+    try {
+      await api(`/staff/orders/${encodeURIComponent(orderId)}/delivery-failed`, "POST", {
+        reason: "KHACH_TU_CHOI",
+        note: "Đối tác vận chuyển (3PL) báo hoàn hàng về kho YoFaSo.",
+      });
+      pushToast({ tone: "warning", title: `Đã ghi nhận 3PL hoàn đơn #${orderId} về kho` });
+      onRefresh?.();
+    } catch (e: unknown) {
+      pushToast({ tone: "error", title: e instanceof Error ? e.message : "Không thể cập nhật hoàn hàng." });
+    } finally {
+      setUpdating3plId(null);
+    }
   };
 
   const handleUnassign = async (orderId: string) => {
@@ -266,36 +396,123 @@ function Handover({
 
   return (
     <div className="space-y-4">
-      <div className="rounded-xl border border-border bg-surface p-4">
-        <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
-          1. Chọn nhân viên Shipper tiếp nhận kiện
-        </p>
-        {loadingShippers ? (
-          <p className="mt-2 text-xs text-muted-foreground">Đang tải danh sách Shipper…</p>
-        ) : shippers.length === 0 ? (
-          <p className="mt-2 rounded-lg border border-dashed border-border p-3 text-xs text-muted-foreground">
-            Chưa có tài khoản Shipper hoạt động trong hệ thống.
+      <div className="rounded-xl border border-border bg-surface p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+            1. Chọn phương thức điều phối giao hàng
           </p>
+          <div className="flex gap-1 rounded-lg border border-border bg-surface-muted p-1 text-xs">
+            <button
+              type="button"
+              onClick={() => setHandoverMode("internal")}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-bold transition-colors ${
+                handoverMode === "internal"
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <Truck className="h-3.5 w-3.5" /> Shipper nội bộ (Đà Nẵng)
+            </button>
+            <button
+              type="button"
+              onClick={() => setHandoverMode("carrier")}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-bold transition-colors ${
+                handoverMode === "carrier"
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <Building2 className="h-3.5 w-3.5" /> Đối tác 3PL / Đội xe ({carriers.length})
+            </button>
+          </div>
+        </div>
+
+        {handoverMode === "internal" ? (
+          loadingShippers ? (
+            <p className="mt-2 text-xs text-muted-foreground">Đang tải danh sách Shipper…</p>
+          ) : shippers.length === 0 ? (
+            <p className="mt-2 rounded-lg border border-dashed border-border p-3 text-xs text-muted-foreground">
+              Chưa có tài khoản Shipper hoạt động trong hệ thống.
+            </p>
+          ) : (
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {shippers.map((s) => {
+                const routeMatchCount = scannedOrders.filter((o) =>
+                  shipperMatchesAddress(s.serviceAreas, o.address),
+                ).length;
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    aria-pressed={shipper === s.id}
+                    onClick={() => setShipper(s.id)}
+                    className={`rounded-lg border-2 px-4 py-3 text-left transition-colors ${
+                      shipper === s.id
+                        ? "border-primary bg-accent-subtle"
+                        : "border-border bg-surface hover:border-accent"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-sm font-bold">{s.name}</p>
+                      {routeMatchCount > 0 && (
+                        <span className="inline-flex items-center gap-0.5 rounded-full bg-success-subtle px-2 py-0.5 text-[10px] font-bold text-success">
+                          <Sparkles className="h-3 w-3" /> Khớp {routeMatchCount} đơn
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                      Mã: {s.id} · Đang cầm <b>{s.activeOrdersCount ?? 0}</b> đơn
+                    </p>
+                    <p className="mt-1 text-xs font-medium text-foreground">
+                      Tuyến: {s.serviceAreas || s.route || "Toàn nội thành Đà Nẵng"}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          )
         ) : (
-          <div className="mt-2 grid gap-2 sm:grid-cols-2">
-            {shippers.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                aria-pressed={shipper === s.id}
-                onClick={() => setShipper(s.id)}
-                className={`rounded-lg border-2 px-4 py-3 text-left transition-colors ${
-                  shipper === s.id
-                    ? "border-primary bg-accent-subtle"
-                    : "border-border bg-surface hover:border-accent"
-                }`}
-              >
-                <p className="text-sm font-bold">{s.name}</p>
-                <p className="font-mono text-[11px] text-muted-foreground">
-                  Mã: {s.id} · {s.route}
-                </p>
-              </button>
-            ))}
+          <div className="space-y-3">
+            {loadingCarriers ? (
+              <p className="text-xs text-muted-foreground">Đang tải danh sách đối tác 3PL…</p>
+            ) : carriers.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-border p-3 text-xs text-muted-foreground">
+                Chưa có đối tác 3PL nào đang hợp tác. Quản trị viên có thể thêm ở mục Nhân sự &amp; RBAC → Đối tác vận chuyển.
+              </p>
+            ) : (
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                {carriers.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    aria-pressed={carrierId === c.id}
+                    onClick={() => setCarrierId(c.id)}
+                    className={`rounded-lg border-2 px-3.5 py-2.5 text-left transition-colors ${
+                      carrierId === c.id
+                        ? "border-primary bg-accent-subtle"
+                        : "border-border bg-surface hover:border-accent"
+                    }`}
+                  >
+                    <p className="text-sm font-bold text-foreground">{c.name}</p>
+                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                      {vnLabel(c.serviceType)} {c.contactPhone ? `· ${c.contactPhone}` : ""}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            )}
+            <div>
+              <label className="text-xs font-semibold text-foreground" htmlFor="wh-ext-tracking">
+                Mã vận đơn đối tác 3PL / Số phiếu gửi xe (bắt buộc)
+              </label>
+              <input
+                id="wh-ext-tracking"
+                value={externalTrackingCode}
+                onChange={(e) => setExternalTrackingCode(e.target.value.toUpperCase())}
+                placeholder="VD: GHN88492011, VTP9920183 hoặc XE-MT-01..."
+                className="mt-1 h-11 w-full rounded-md border border-border bg-background px-3 font-mono text-sm outline-none focus:border-primary"
+              />
+            </div>
           </div>
         )}
       </div>
@@ -354,24 +571,65 @@ function Handover({
           </p>
         )}
 
+        {/* Bộ lọc Nội thành Đà Nẵng vs Ngoại tỉnh (3PL) + tìm nhanh */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex gap-1 rounded-lg border border-border bg-surface-muted p-1 text-xs">
+            {(
+              [
+                ["all", `Tất cả (${ready.length})`],
+                ["danang", `Nội thành Đà Nẵng (${daNangReadyCount})`],
+                ["province", `Ngoại tỉnh / 3PL (${provinceReadyCount})`],
+              ] as const
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setZoneFilter(k)}
+                className={`rounded-md px-2.5 py-1 font-semibold ${
+                  zoneFilter === k
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+            <input
+              type="search"
+              value={readySearch}
+              onChange={(e) => setReadySearch(e.target.value)}
+              placeholder="Lọc nhanh mã đơn, quận/tỉnh, SĐT..."
+              className="h-9 w-full rounded-md border border-border bg-background pl-8 pr-3 text-xs outline-none focus:border-primary"
+            />
+          </div>
+        </div>
+
         {/* Dãy chip Toggle chọn / bỏ chọn trực tiếp */}
         <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
-          <span>Kiện chờ bàn giao ({ready.length}) — chạm để chọn/bỏ:</span>
-          {ready.length === 0 && <span>Không còn kiện chờ bàn giao</span>}
-          {ready.map((o) => {
+          <span>Kiện chờ bàn giao ({filteredReady.length}) — chạm để chọn/bỏ:</span>
+          {filteredReady.length === 0 && <span>Không còn kiện phù hợp bộ lọc</span>}
+          {filteredReady.map((o) => {
             const picked = scanned.includes(o.id);
+            const isProvince = !isDaNangAddress(o.address);
             return (
               <button
                 key={o.id}
                 type="button"
                 onClick={() => toggleCandidate(o.id)}
+                title={o.address}
                 className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 font-bold transition-colors ${
                   picked
                     ? "border-success bg-success-subtle text-success"
-                    : "border-border bg-muted text-primary hover:bg-accent-subtle"
+                    : isProvince
+                      ? "border-info/40 bg-info-subtle/60 text-info hover:bg-info-subtle"
+                      : "border-border bg-muted text-primary hover:bg-accent-subtle"
                 }`}
               >
                 {picked && <Check className="h-3 w-3" />}#{o.id}
+                {isProvince && <span className="font-sans text-[10px] font-semibold">· 3PL</span>}
               </button>
             );
           })}
@@ -441,18 +699,24 @@ function Handover({
 
         <Button
           variant="success"
-          disabled={!shipper || scannedOrders.length === 0 || saving}
+          disabled={
+            scannedOrders.length === 0 ||
+            saving ||
+            (handoverMode === "internal" ? !shipper : !carrierId || !externalTrackingCode.trim())
+          }
           onClick={() => void confirm()}
           className="h-14 w-full gap-2 text-sm sm:text-base font-bold"
         >
           <PackageCheck className="h-5 w-5" />
           {saving
             ? "Đang lưu bàn giao…"
-            : `XÁC NHẬN BÀN GIAO ${scannedOrders.length} KIỆN CHO SHIPPER`}
+            : handoverMode === "carrier"
+              ? `XÁC NHẬN BÀN GIAO ${scannedOrders.length} KIỆN CHO ${carrierInfo?.name?.toUpperCase() || "ĐỐI TÁC 3PL"}`
+              : `XÁC NHẬN BÀN GIAO ${scannedOrders.length} KIỆN CHO SHIPPER`}
         </Button>
       </div>
 
-      {/* Khu vực thu hồi nhanh nếu lỡ bấm bàn giao nhầm Shipper */}
+      {/* Khu vực theo dõi kiện đang đi giao (Shipper nội bộ & Đối tác 3PL) */}
       {inTransit.length > 0 && (
         <div className="rounded-xl border border-border bg-surface p-4 space-y-2.5">
           <div>
@@ -460,30 +724,80 @@ function Handover({
               Kiện đã bàn giao đang trên đường ({inTransit.length})
             </p>
             <p className="text-[11px] text-muted-foreground">
-              Nếu vừa bàn giao nhầm Shipper (và Shipper chưa giao xong), bấm <b>Thu hồi về kho</b> để điều phối lại.
+              Đơn giao qua <b>Đối tác 3PL</b> có thể cập nhật trực tiếp <b>Hoàn tất giao</b> hoặc <b>Hoàn hàng</b> ngay tại đây khi hãng báo kết quả.
             </p>
           </div>
           <div className="divide-y divide-border rounded-lg border border-border">
-            {inTransit.slice(0, 10).map((o) => (
-              <div key={o.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs">
-                <div>
-                  <span className="font-mono font-bold text-foreground">#{o.id}</span>
-                  <span className="ml-2 text-foreground">{o.receiver}</span>
-                  <span className="ml-2 text-muted-foreground">· Giao cho: <b>{o.shipper}</b></span>
+            {inTransit.slice(0, 15).map((o) => {
+              const is3pl = Boolean(o.carrierId);
+              return (
+                <div key={o.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs">
+                  <div className="min-w-0">
+                    <span className="font-mono font-bold text-foreground">#{o.id}</span>
+                    <span className="ml-2 text-foreground">{o.receiver}</span>
+                    {is3pl ? (
+                      <span className="ml-2 inline-flex flex-wrap items-center gap-1.5 text-info">
+                        · 3PL: <b>{o.carrierName || o.carrierId}</b>
+                        {o.externalTrackingCode && (
+                          <span className="rounded bg-info-subtle px-1.5 py-0.5 font-mono text-[10px] font-bold">
+                            {o.externalTrackingCode}
+                          </span>
+                        )}
+                        {o.carrierTrackingUrl && (
+                          <a
+                            href={o.carrierTrackingUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-0.5 underline hover:opacity-80"
+                          >
+                            Tra cứu <ExternalLink className="h-3 w-3" />
+                          </a>
+                        )}
+                      </span>
+                    ) : (
+                      <span className="ml-2 text-muted-foreground">· Shipper: <b>{o.shipper}</b></span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {is3pl && (
+                      <>
+                        <Button
+                          type="button"
+                          variant="success"
+                          size="sm"
+                          disabled={updating3plId === o.id}
+                          onClick={() => void handle3plDeliver(o.id)}
+                          className="h-8 gap-1 text-xs"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" /> Hoàn tất giao
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={updating3plId === o.id}
+                          onClick={() => void handle3plFail(o.id)}
+                          className="h-8 gap-1 text-xs text-destructive hover:bg-danger-subtle"
+                        >
+                          <AlertTriangle className="h-3.5 w-3.5" /> Hoàn hàng
+                        </Button>
+                      </>
+                    )}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={recallingId === o.id || updating3plId === o.id}
+                      onClick={() => void handleUnassign(o.id)}
+                      className="h-8 gap-1 text-xs text-warning hover:bg-warning-subtle"
+                    >
+                      <Undo2 className="h-3.5 w-3.5" />
+                      {recallingId === o.id ? "Đang thu hồi..." : "Thu hồi về kho"}
+                    </Button>
+                  </div>
                 </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={recallingId === o.id}
-                  onClick={() => void handleUnassign(o.id)}
-                  className="h-8 gap-1 text-xs text-warning hover:bg-warning-subtle"
-                >
-                  <Undo2 className="h-3.5 w-3.5" />
-                  {recallingId === o.id ? "Đang thu hồi..." : "Thu hồi về kho"}
-                </Button>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -498,11 +812,16 @@ function ReturnIntake({
   orders: WhOrder[];
   onRefresh?: () => void;
 }) {
+  const { user } = useAuth();
   const [code, setCode] = useState("");
   const [found, setFound] = useState<string | null>(null);
   const [orderDetail, setOrderDetail] = useState<WhOrder | null>(null);
   const [error, setError] = useState("");
-  const [checks, setChecks] = useState<boolean[]>([false, false, false]);
+  const [checks, setChecks, { clear: clearChecks }] = usePersistedState<boolean[]>(
+    "wh:return-checks",
+    [false, false, false],
+    { userId: user?.code },
+  );
   const [decision, setDecision] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -598,6 +917,7 @@ function ReturnIntake({
           ? "Đã nhập lại kho và hoàn tồn thành công!"
           : "Đã ghi nhận vào danh sách Kho hàng lỗi / Chờ thanh lý!",
       });
+      clearChecks();
       reloadDamaged();
       onRefresh?.();
     } catch (e: unknown) {

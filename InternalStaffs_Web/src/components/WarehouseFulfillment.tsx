@@ -8,6 +8,7 @@ import { StaffHeader } from "@/components/staff-header";
 import { PwaInstallBanner } from "@/components/pwa-install-banner";
 import { useRequireAuth } from "@/lib/auth";
 import { useResource } from "@/hooks/use-resource";
+import { usePersistedState } from "@/hooks/use-persisted-state";
 import { type WhOrder } from "@/lib/warehouse";
 import { PickListBoard } from "@/components/warehouse/picklist";
 import { PackingStation } from "@/components/warehouse/packing";
@@ -40,7 +41,7 @@ const WAREHOUSE_ONLY = ["ROLE_STAFF_WAREHOUSE"] as const;
 
 export function WarehouseFulfillment() {
   const { user, ready, authorized } = useRequireAuth(WAREHOUSE_ONLY);
-  const [tab, setTab] = useState<Tab>("pick");
+  const [tab, setTab] = usePersistedState<Tab>("wh:tab", "pick", { userId: user?.code });
   const [handoverSubTab, setHandoverSubTab] = useState<"handover" | "return">("handover");
   const { data: remoteOrders, reload: reloadOrders, loading } = useResource<WhOrder[]>(
     authorized ? "/staff/orders?size=100" : null,
@@ -64,7 +65,7 @@ export function WarehouseFulfillment() {
   const readyShip = orders.filter(
     (o) =>
       o.status === "CHO_SHIPPER" ||
-      (o.status === "DANG_DONG_GOI" && (!o.shipperId || o.shipper === "Chưa phân công")),
+      (o.status === "DANG_DONG_GOI" && !o.carrierId && (!o.shipperId || o.shipper === "Chưa phân công")),
   ).length;
   // 3. Hàng hoàn chờ kho kiểm nhận: TRA_HANG có returnPending = true
   const pendingReturns = orders.filter((o) => Boolean(o.returnPending)).length;

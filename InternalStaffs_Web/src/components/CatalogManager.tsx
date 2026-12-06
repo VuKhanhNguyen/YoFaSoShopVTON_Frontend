@@ -1,8 +1,9 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Image from "next/image";
 import { useResource } from "@/hooks/use-resource";
 import { catalogImage } from "@/lib/api";
+import { useDebouncedValue } from "@/lib/search";
 import type { Page, Row } from "@/lib/models";
 import { can, useStaff } from "./StaffShell";
 import { ActionDialog, type Action } from "./ActionDialog";
@@ -12,11 +13,14 @@ export function CatalogManager() {
     admin = can(user, "SHOP_ADMIN"),
     [page, setPage] = useState(0),
     [query, setQuery] = useState(""),
-    [q, setQ] = useState(""),
     [id, setId] = useState(""),
     [action, setAction] = useState<Action>();
+  const debouncedQuery = useDebouncedValue(query.trim(), 250);
+  useEffect(() => {
+    setPage(0);
+  }, [debouncedQuery]);
   const state = useResource<Page<Row>>(
-      `/staff/products?page=${page}&size=20&q=${encodeURIComponent(q)}`,
+      `/staff/products?page=${page}&size=20&q=${encodeURIComponent(debouncedQuery)}`,
     ),
     detail = useResource<Row>(
       id ? `/staff/products/${encodeURIComponent(id)}` : null,
@@ -54,17 +58,21 @@ export function CatalogManager() {
           onSubmit={(e) => {
             e.preventDefault();
             setPage(0);
-            setQ(query);
           }}
         >
-          <label htmlFor="catalog-query">Tên sản phẩm</label>
+          <label htmlFor="catalog-query">Tên sản phẩm / SKU</label>
           <input
             id="catalog-query"
+            placeholder="Nhập tên, mã SP hoặc SKU để tìm ngay..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             maxLength={100}
           />
-          <button className="secondary">Tìm kiếm</button>
+          {query && (
+            <button type="button" className="secondary" onClick={() => setQuery("")}>
+              Xóa
+            </button>
+          )}
         </form>
         {admin && (
           <button

@@ -16,6 +16,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Trash2,
+  Truck,
   Undo2,
   Unlock,
 } from "lucide-react";
@@ -34,6 +35,7 @@ import { PrintStockSlip } from "@/components/warehouse/print-slip";
 import { api, ApiError } from "@/lib/api";
 import { pushToast } from "@/lib/feedback";
 import { vnLabel } from "@/lib/vietnamese-labels";
+import { matchesAny } from "@/lib/search";
 import { Badge, Field, PageHeading, SubTabs, TablePagination, inputClass } from "./shared";
 
 type View = "shift" | "stock" | "staff" | "logs";
@@ -49,6 +51,25 @@ export interface RealShift {
   vietQrSales?: number;
   codCashIn?: number;
   codSettlementCount?: number;
+  otherCashIn?: number;
+  cashRefunds?: number;
+  otherCashOut?: number;
+  cashMovements?: Array<{
+    id: string;
+    type: string;
+    category: string;
+    amount: number;
+    orderId?: string | null;
+    reason: string;
+    createdAt?: string;
+  }>;
+  editedPaymentOrders?: Array<{
+    orderId: string;
+    recipientName?: string;
+    paymentMethod?: string;
+    orderNote?: string;
+    total?: number;
+  }>;
   expectedCash?: number;
   countedCash?: number;
   status: string;
@@ -118,6 +139,18 @@ export interface RealStaffUser {
   status: "HOAT_DONG" | "KHOA_TAM_THOI" | string;
   roles: Array<{ roleId: string; name: string; label: string }>;
   address?: string;
+  serviceAreas?: string;
+}
+
+export interface CarrierPartner {
+  id: string;
+  name: string;
+  serviceType: "NOI_TINH" | "LIEN_TINH" | "TOAN_QUOC" | string;
+  contactPhone?: string;
+  trackingUrlTemplate?: string;
+  active: boolean;
+  totalOrders?: number;
+  activeOrders?: number;
 }
 
 const ROLE_OPTIONS = [
@@ -152,8 +185,19 @@ export function Governance({
     };
   }, [initialView]);
 
-  // Real MySQL Staff state
+  // Real MySQL Staff state + Sub-tab Đối tác vận chuyển 3PL
+  const [staffSubTab, setStaffSubTab] = useState<"internal" | "carriers">("internal");
   const [staffList, setStaffList] = useState<RealStaffUser[]>([]);
+  const [carriers, setCarriers] = useState<CarrierPartner[]>([]);
+  const [loadingCarriers, setLoadingCarriers] = useState(false);
+  const [carrierModalOpen, setCarrierModalOpen] = useState(false);
+  const [editingCarrier, setEditingCarrier] = useState<CarrierPartner | null>(null);
+  const [carrierName, setCarrierName] = useState("");
+  const [carrierServiceType, setCarrierServiceType] = useState<"NOI_TINH" | "LIEN_TINH" | "TOAN_QUOC">("TOAN_QUOC");
+  const [carrierPhone, setCarrierPhone] = useState("");
+  const [carrierTrackingTpl, setCarrierTrackingTpl] = useState("");
+  const [savingCarrier, setSavingCarrier] = useState(false);
+  const [deleteCarrierTarget, setDeleteCarrierTarget] = useState<CarrierPartner | null>(null);
   const [loadingStaff, setLoadingStaff] = useState(false);
   const [staffSearch, setStaffSearch] = useState("");
   const [staffPage, setStaffPage] = useState(1);
@@ -216,6 +260,7 @@ export function Governance({
   const [newPhone, setNewPhone] = useState("");
   const [newEmail, setNewEmail] = useState("");
   const [newRoleId, setNewRoleId] = useState("VT003");
+  const [newServiceAreas, setNewServiceAreas] = useState("");
   const [formError, setFormError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -225,6 +270,7 @@ export function Governance({
   const [editEmail, setEditEmail] = useState("");
   const [editGender, setEditGender] = useState("NAM");
   const [editRoleId, setEditRoleId] = useState("VT003");
+  const [editServiceAreas, setEditServiceAreas] = useState("");
 
   // OTP Reset Password states for Staff
   const [otpRequestId, setOtpRequestId] = useState("");
@@ -534,6 +580,7 @@ export function Governance({
           email: newEmail.trim(),
         },
         roleIds: [newRoleId],
+        serviceAreas: newRoleId === "VT005" ? newServiceAreas.trim() || undefined : undefined,
       });
       log(`Thêm nhân sự mới @${newUsername}`, `Vai trò ${newRoleId}`);
       pushToast({ tone: "success", title: `Đã tạo tài khoản nhân sự @${newUsername}` });
@@ -545,6 +592,7 @@ export function Governance({
       setNewFullName("");
       setNewPhone("");
       setNewEmail("");
+      setNewServiceAreas("");
       await loadStaff();
     } catch (err: unknown) {
       const msg = err instanceof ApiError ? err.message : "Thêm nhân viên thất bại.";
@@ -562,12 +610,13 @@ export function Governance({
     setFormError("");
     setSubmitting(true);
     try {
-      // 1. Update personal info
+      // 1. Update personal info & shipper service areas
       await api(`/admin/users/${editTarget.userId}`, "PATCH", {
         fullName: editFullName.trim(),
         email: editEmail.trim(),
         phone: editPhone.trim(),
         gender: editGender,
+        serviceAreas: editRoleId === "VT005" ? editServiceAreas.trim() : "",
       });
 
       // 2. Update role
@@ -710,10 +759,98 @@ export function Governance({
     });
   };
 
+  const loadCarriers = async () => {
+    setLoadingCarriers(true);
+    try {
+      const res = await api<CarrierPartner[]>("/staff/carriers?includeInactive=true");
+      if (Array.isArray(res)) setCarriers(res);
+    } catch {
+      // ignore
+    } finally {
+      setLoadingCarriers(false);
+    }
+  };
+
+  useEffect(() => {
+    if (view === "staff" && staffSubTab === "carriers") {
+      void loadCarriers();
+    }
+  }, [view, staffSubTab]);
+
+  const handleSaveCarrier = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!carrierName.trim()) return;
+    setSavingCarrier(true);
+    try {
+      const payload = {
+        name: carrierName.trim(),
+        serviceType: carrierServiceType,
+        contactPhone: carrierPhone.trim() || undefined,
+        trackingUrlTemplate: carrierTrackingTpl.trim() || undefined,
+        active: editingCarrier ? editingCarrier.active : true,
+      };
+      if (editingCarrier) {
+        await api(`/admin/carriers/${encodeURIComponent(editingCarrier.id)}`, "PUT", payload);
+        pushToast({ tone: "success", title: `Đã cập nhật đối tác ${carrierName.trim()}` });
+        log(`Cập nhật đối tác 3PL ${carrierName.trim()}`, `Mã ${editingCarrier.id}`);
+      } else {
+        await api("/admin/carriers", "POST", payload);
+        pushToast({ tone: "success", title: `Đã thêm đối tác vận chuyển ${carrierName.trim()}` });
+        log(`Thêm đối tác 3PL ${carrierName.trim()}`, `Phạm vi ${carrierServiceType}`);
+      }
+      setCarrierModalOpen(false);
+      setEditingCarrier(null);
+      await loadCarriers();
+    } catch (err: unknown) {
+      pushToast({
+        tone: "error",
+        title: "Không thể lưu đơn vị vận chuyển",
+        detail: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setSavingCarrier(false);
+    }
+  };
+
+  const handleToggleCarrier = async (c: CarrierPartner) => {
+    try {
+      await api(`/admin/carriers/${encodeURIComponent(c.id)}/status`, "PATCH", { active: !c.active });
+      pushToast({
+        tone: "success",
+        title: !c.active ? `Đã kích hoạt lại ${c.name}` : `Đã tạm ngừng hợp tác ${c.name}`,
+      });
+      await loadCarriers();
+    } catch (err: unknown) {
+      pushToast({ tone: "error", title: "Lỗi cập nhật trạng thái đối tác", detail: err instanceof Error ? err.message : undefined });
+    }
+  };
+
+  const handleDeleteCarrier = async () => {
+    if (!deleteCarrierTarget) return;
+    setSavingCarrier(true);
+    try {
+      const res = await api<{ deleted: boolean; message?: string }>(
+        `/admin/carriers/${encodeURIComponent(deleteCarrierTarget.id)}`,
+        "DELETE",
+      );
+      pushToast({
+        tone: "success",
+        title: res.deleted
+          ? `Đã xóa đối tác ${deleteCarrierTarget.name}`
+          : `Đã ngừng hợp tác ${deleteCarrierTarget.name}`,
+        detail: res.message,
+      });
+      setDeleteCarrierTarget(null);
+      await loadCarriers();
+    } catch (err: unknown) {
+      pushToast({ tone: "error", title: "Không thể xóa đối tác", detail: err instanceof Error ? err.message : undefined });
+    } finally {
+      setSavingCarrier(false);
+    }
+  };
+
   const filteredStaff = staffList.filter((s) =>
-    `${s.username} ${s.fullName} ${s.phone} ${s.email}`
-      .toLowerCase()
-      .includes(staffSearch.toLowerCase())
+    matchesAny(staffSearch, s.username, s.fullName, s.phone, s.email, s.serviceAreas)
   );
   const totalStaffPages = Math.max(1, Math.ceil(filteredStaff.length / STAFF_PAGE_SIZE));
   const safeStaffPage = Math.min(staffPage, totalStaffPages);
@@ -754,9 +891,16 @@ export function Governance({
 
   const filteredMovements = movements.filter((m) => {
     const matchType = movementTypeFilter === "ALL" || m.type === movementTypeFilter;
-    const matchSearch = `${m.productName} ${m.color} ${m.size} ${m.reason || ""} ${m.referenceId || ""} ${m.performerName || ""}`
-      .toLowerCase()
-      .includes(movementSearch.toLowerCase());
+    const matchSearch = matchesAny(
+      movementSearch,
+      m.productName,
+      m.color,
+      m.size,
+      m.reason,
+      m.referenceId,
+      m.performerName,
+      m.variantId,
+    );
     return matchType && matchSearch;
   });
   const totalMovementPages = Math.max(1, Math.ceil(filteredMovements.length / MOVEMENT_PAGE_SIZE));
@@ -771,16 +915,9 @@ export function Governance({
     return [...logs.filter((l) => !seen.has(l.id)), ...realLogs];
   }, [realLogs, logs]);
   const filteredLogs = useMemo(() => {
-    return allLogs.filter((l) => {
-      const q = search.trim().toLowerCase();
-      if (!q) return true;
-      return (
-        l.actor.toLowerCase().includes(q) ||
-        l.action.toLowerCase().includes(q) ||
-        l.reason.toLowerCase().includes(q) ||
-        l.id.toLowerCase().includes(q)
-      );
-    });
+    return allLogs.filter((l) =>
+      matchesAny(search, l.actor, l.action, l.reason, l.id)
+    );
   }, [allLogs, search]);
 
   const totalLogPages = Math.max(1, Math.ceil(filteredLogs.length / LOG_PAGE_SIZE));
@@ -1370,14 +1507,42 @@ export function Governance({
         </>
       )}
 
-      {/* VIEW 3: STAFF & RBAC (Real CRUD + OTP Password Reset) */}
+      {/* VIEW 3: STAFF & RBAC + 3PL CARRIERS */}
       {view === "staff" && (
         <>
+          <div className="mb-4 flex flex-wrap items-center gap-2 border-b border-border pb-3">
+            <button
+              type="button"
+              onClick={() => setStaffSubTab("internal")}
+              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                staffSubTab === "internal"
+                  ? "bg-accent text-accent-foreground"
+                  : "border border-border bg-surface text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              Tài khoản nhân sự nội bộ ({staffList.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setStaffSubTab("carriers")}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                staffSubTab === "carriers"
+                  ? "bg-accent text-accent-foreground"
+                  : "border border-border bg-surface text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <Truck className="h-3.5 w-3.5" />
+              Đối tác vận chuyển (3PL) ({carriers.length})
+            </button>
+          </div>
+
+          {staffSubTab === "internal" ? (
+          <>
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-semibold">Quản lý nhân sự & Phân quyền RBAC</h2>
               <p className="mt-1 text-xs text-muted-foreground">
-                Quản trị viên có toàn quyền Thêm, Sửa thông tin cá nhân, Khóa/Mở, Xóa nhân viên và Đổi mật khẩu dùm qua mã xác thực OTP.
+                Quản trị viên có toàn quyền Thêm, Sửa thông tin cá nhân, gán tuyến giao Shipper, Khóa/Mở, Xóa nhân viên và Đổi mật khẩu dùm qua mã xác thực OTP.
               </p>
             </div>
             <div className="flex gap-2">
@@ -1389,6 +1554,7 @@ export function Governance({
                 onClick={() => {
                   setFormError("");
                   setShowNewPassword(false);
+                  setNewServiceAreas("");
                   setAddModalOpen(true);
                 }}
               >
@@ -1404,7 +1570,7 @@ export function Governance({
               <input
                 aria-label="Tìm nhân viên"
                 className={`${inputClass} pl-9`}
-                placeholder="Tìm nhân viên theo tên, email, SĐT, username..."
+                placeholder="Tìm nhân viên theo tên, email, SĐT, username, khu vực..."
                 value={staffSearch}
                 onChange={(e) => {
                   setStaffSearch(e.target.value);
@@ -1421,7 +1587,7 @@ export function Governance({
                   <th>Tên đăng nhập / Mã</th>
                   <th>Họ tên & Email</th>
                   <th>Số điện thoại</th>
-                  <th>Vai trò (RBAC)</th>
+                  <th>Vai trò (RBAC) / Tuyến giao</th>
                   <th>Địa chỉ liên hệ</th>
                   <th>Trạng thái</th>
                   <th>Thao tác quản trị</th>
@@ -1449,8 +1615,13 @@ export function Governance({
                       </td>
                       <td className="font-mono text-xs">{s.phone || "—"}</td>
                       <td>
-                        <div className="w-40">
+                        <div className="w-44 space-y-1">
                           <Badge tone="info">{roleLabel}</Badge>
+                          {s.serviceAreas && (
+                            <p className="text-[11px] text-muted-foreground">
+                              Tuyến: <span className="font-medium text-foreground">{s.serviceAreas}</span>
+                            </p>
+                          )}
                         </div>
                       </td>
                       <td className="max-w-[180px] truncate text-xs" title={s.address}>
@@ -1478,6 +1649,7 @@ export function Governance({
                                 setEditEmail(s.email || "");
                                 setEditGender(s.gender || "NAM");
                                 setEditRoleId(s.roles?.[0]?.roleId || "VT003");
+                                setEditServiceAreas(s.serviceAreas || "");
                               }}
                             >
                               <Pencil className="h-4 w-4" />
@@ -1556,6 +1728,128 @@ export function Governance({
           <p className="mt-3 text-xs text-muted-foreground">
             Hiển thị {filteredStaff.length} tài khoản nhân viên · Mật khẩu được mã hóa một chiều bằng BCrypt và tuyệt đối không bao giờ hiển thị trực quan trong bất kỳ bảng nào.
           </p>
+          </>
+          ) : (
+          <>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-semibold">Đối tác vận chuyển &amp; Đội xe giao hàng ngoài (3PL)</h2>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Quản lý hãng vận chuyển (GHN, GHTK, Viettel Post, đội xe gom hàng liên tỉnh) để Kho bàn giao đơn ngoại tỉnh kèm mã vận đơn mà không cần tạo tài khoản shipper lẻ.
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <Button variant="outline" size="sm" onClick={loadCarriers} disabled={loadingCarriers}>
+                <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${loadingCarriers ? "animate-spin" : ""}`} />
+                Làm mới
+              </Button>
+              <Button
+                onClick={() => {
+                  setEditingCarrier(null);
+                  setCarrierName("");
+                  setCarrierServiceType("TOAN_QUOC");
+                  setCarrierPhone("");
+                  setCarrierTrackingTpl("");
+                  setCarrierModalOpen(true);
+                }}
+              >
+                <Plus />
+                Thêm đối tác 3PL
+              </Button>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto rounded-md border border-border bg-surface">
+            <table className="admin-table">
+              <thead>
+                <tr>
+                  <th>Mã / Tên đối tác</th>
+                  <th>Phạm vi phục vụ</th>
+                  <th>Hotline liên hệ</th>
+                  <th>Mẫu link tra cứu vận đơn</th>
+                  <th>Đơn giao (Đang đi / Tổng)</th>
+                  <th>Trạng thái</th>
+                  <th>Thao tác</th>
+                </tr>
+              </thead>
+              <tbody>
+                {carriers.map((c) => (
+                  <tr key={c.id}>
+                    <td>
+                      <p className="font-semibold text-foreground">{c.name}</p>
+                      <p className="mt-0.5 font-mono text-[10px] text-muted-foreground">{c.id}</p>
+                    </td>
+                    <td>
+                      <Badge tone="info">{vnLabel(c.serviceType)}</Badge>
+                    </td>
+                    <td className="font-mono text-xs">{c.contactPhone || "—"}</td>
+                    <td className="max-w-[220px] truncate font-mono text-[11px] text-muted-foreground" title={c.trackingUrlTemplate}>
+                      {c.trackingUrlTemplate || "Chưa thiết lập"}
+                    </td>
+                    <td className="font-mono text-xs">
+                      <strong>{c.activeOrders ?? 0}</strong> / {c.totalOrders ?? 0}
+                    </td>
+                    <td>
+                      <Badge tone={c.active ? "success" : "danger"}>
+                        {c.active ? "Đang hợp tác" : "Ngừng hợp tác"}
+                      </Badge>
+                    </td>
+                    <td>
+                      <div className="flex items-center gap-1">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8 text-foreground hover:bg-muted"
+                          title="Chỉnh sửa đối tác"
+                          onClick={() => {
+                            setEditingCarrier(c);
+                            setCarrierName(c.name);
+                            setCarrierServiceType((c.serviceType as "NOI_TINH" | "LIEN_TINH" | "TOAN_QUOC") || "TOAN_QUOC");
+                            setCarrierPhone(c.contactPhone || "");
+                            setCarrierTrackingTpl(c.trackingUrlTemplate || "");
+                            setCarrierModalOpen(true);
+                          }}
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8"
+                          title={c.active ? "Tạm ngừng hợp tác" : "Kích hoạt lại"}
+                          onClick={() => handleToggleCarrier(c)}
+                        >
+                          {c.active ? (
+                            <LockKeyhole className="h-4 w-4 text-warning" />
+                          ) : (
+                            <Unlock className="h-4 w-4 text-success" />
+                          )}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8 text-destructive hover:bg-danger-subtle"
+                          title="Xóa đối tác vận chuyển"
+                          onClick={() => setDeleteCarrierTarget(c)}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+                {carriers.length === 0 && (
+                  <tr>
+                    <td colSpan={7} className="py-8 text-center text-muted-foreground">
+                      {loadingCarriers ? "Đang tải danh sách đối tác vận chuyển..." : "Chưa có đối tác vận chuyển nào."}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+          </>
+          )}
         </>
       )}
 
@@ -1743,6 +2037,18 @@ export function Governance({
                     ))}
                   </select>
                 </Field>
+                {newRoleId === "VT005" && (
+                  <div className="sm:col-span-2">
+                    <Field label="Khu vực phụ trách (tuyến giao Shipper)">
+                      <input
+                        placeholder="VD: Hải Châu, Thanh Khê"
+                        className={inputClass}
+                        value={newServiceAreas}
+                        onChange={(e) => setNewServiceAreas(e.target.value)}
+                      />
+                    </Field>
+                  </div>
+                )}
               </div>
               <div className="flex justify-end gap-2 pt-3">
                 <Button type="button" variant="outline" onClick={() => setAddModalOpen(false)}>
@@ -1826,6 +2132,18 @@ export function Governance({
                     </select>
                   </Field>
                 </div>
+                {editRoleId === "VT005" && (
+                  <div className="sm:col-span-2">
+                    <Field label="Khu vực phụ trách (tuyến giao Shipper)">
+                      <input
+                        placeholder="VD: Sơn Trà, Ngũ Hành Sơn"
+                        className={inputClass}
+                        value={editServiceAreas}
+                        onChange={(e) => setEditServiceAreas(e.target.value)}
+                      />
+                    </Field>
+                  </div>
+                )}
               </div>
               <div className="flex justify-end gap-2 pt-3">
                 <Button type="button" variant="outline" onClick={() => setEditTarget(null)}>
@@ -2063,6 +2381,12 @@ export function Governance({
                 <p className="text-xs text-muted-foreground">Địa chỉ liên hệ</p>
                 <p className="text-foreground">{staffDetailModal.address || "Chưa thiết lập"}</p>
               </div>
+              {staffDetailModal.serviceAreas && (
+                <div className="rounded-lg border border-border bg-muted/20 p-3 sm:col-span-2">
+                  <p className="text-xs text-muted-foreground">Khu vực phụ trách (tuyến giao Shipper)</p>
+                  <p className="font-semibold text-foreground">{staffDetailModal.serviceAreas}</p>
+                </div>
+              )}
               <div className="rounded-lg border border-border bg-muted/20 p-3 sm:col-span-2">
                 <p className="text-xs text-muted-foreground">Trạng thái tài khoản</p>
                 <div className="mt-1">
@@ -2130,6 +2454,23 @@ export function Governance({
                 </p>
               </div>
               <div className="rounded-lg border border-border bg-muted/20 p-3">
+                <p className="text-xs text-muted-foreground">Phiếu thu thêm két (+)</p>
+                <p className="font-mono font-bold text-success">
+                  +{vnd(Number(shiftDetailModal.otherCashIn ?? 0))}
+                </p>
+              </div>
+              <div className="rounded-lg border border-border bg-muted/20 p-3">
+                <p className="text-xs text-muted-foreground">Hoàn trả khách / Chi khác (-)</p>
+                <p className="font-mono font-bold text-destructive">
+                  -{vnd(Number(shiftDetailModal.cashRefunds ?? 0) + Number(shiftDetailModal.otherCashOut ?? 0))}
+                </p>
+                {(Number(shiftDetailModal.cashRefunds ?? 0) > 0 || Number(shiftDetailModal.otherCashOut ?? 0) > 0) && (
+                  <p className="mt-0.5 text-[11px] text-muted-foreground">
+                    Hoàn hàng: {vnd(Number(shiftDetailModal.cashRefunds ?? 0))} · Chi khác: {vnd(Number(shiftDetailModal.otherCashOut ?? 0))}
+                  </p>
+                )}
+              </div>
+              <div className="rounded-lg border border-border bg-muted/20 p-3">
                 <p className="text-xs text-muted-foreground">Tiền mặt sổ sách dự kiến</p>
                 <p className="font-mono font-bold text-accent">
                   {vnd(Number(shiftDetailModal.expectedCash ?? shiftDetailModal.openingCash))}
@@ -2184,6 +2525,51 @@ export function Governance({
                 <div className="rounded-lg border border-border bg-muted/20 p-3 sm:col-span-2">
                   <p className="text-xs text-muted-foreground">Ghi chú giải trình của thu ngân</p>
                   <p className="text-foreground">{shiftDetailModal.note}</p>
+                </div>
+              )}
+              {shiftDetailModal.cashMovements && shiftDetailModal.cashMovements.length > 0 && (
+                <div className="rounded-lg border border-border bg-muted/20 p-3 sm:col-span-2 space-y-1.5">
+                  <p className="text-xs font-semibold text-muted-foreground">
+                    Phiếu Thu / Chi két trong ca ({shiftDetailModal.cashMovements.length})
+                  </p>
+                  <div className="max-h-36 space-y-1 overflow-y-auto text-xs">
+                    {shiftDetailModal.cashMovements.map((m) => (
+                      <div key={m.id} className="flex items-start justify-between gap-2 border-b border-border/60 pb-1 last:border-b-0">
+                        <div>
+                          <span className={`font-semibold ${m.type === "THU" ? "text-success" : "text-destructive"}`}>
+                            {vnLabel(m.type)} · {vnLabel(m.category)}
+                          </span>
+                          <p className="text-muted-foreground">
+                            {m.reason} {m.orderId ? `(#${m.orderId})` : ""}
+                          </p>
+                        </div>
+                        <span className={`shrink-0 font-mono font-bold ${m.type === "THU" ? "text-success" : "text-destructive"}`}>
+                          {m.type === "THU" ? "+" : "-"}{vnd(Number(m.amount))}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {shiftDetailModal.editedPaymentOrders && shiftDetailModal.editedPaymentOrders.length > 0 && (
+                <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 sm:col-span-2 space-y-1.5">
+                  <p className="text-xs font-semibold text-amber-800 dark:text-amber-200 flex items-center gap-1.5">
+                    <ShieldAlert className="h-3.5 w-3.5" />
+                    Cảnh báo: {shiftDetailModal.editedPaymentOrders.length} đơn POS bị sửa thông tin / PTTT trong ca
+                  </p>
+                  <div className="max-h-32 space-y-1 overflow-y-auto text-xs">
+                    {shiftDetailModal.editedPaymentOrders.map((o) => (
+                      <div key={o.orderId} className="border-b border-amber-500/20 pb-1 last:border-b-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono font-bold">#{o.orderId} · {o.recipientName || "Khách lẻ"}</span>
+                          <span className="font-mono">{vnd(Number(o.total ?? 0))} ({vnLabel(o.paymentMethod || "")})</span>
+                        </div>
+                        {o.orderNote && (
+                          <p className="mt-0.5 text-[11px] text-amber-900/90 dark:text-amber-100/90 line-clamp-2">{o.orderNote}</p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
@@ -2381,6 +2767,89 @@ export function Governance({
             </div>
           </DialogContent>
         </Dialog>
+      )}
+
+      {/* MODAL: CREATE / EDIT 3PL CARRIER */}
+      {carrierModalOpen && (
+        <Dialog open onOpenChange={(open) => !open && setCarrierModalOpen(false)}>
+          <DialogContent className="max-w-lg">
+            <DialogTitle>
+              {editingCarrier ? `Chỉnh sửa đối tác ${editingCarrier.name}` : "Thêm đối tác vận chuyển (3PL)"}
+            </DialogTitle>
+            <DialogDescription>
+              Đơn vị vận chuyển ngoài hoặc đội xe gom hàng hợp tác để Kho bàn giao đơn ngoại tỉnh kèm mã vận đơn.
+            </DialogDescription>
+            <form onSubmit={handleSaveCarrier} className="space-y-3 pt-2">
+              <Field label="Tên đơn vị vận chuyển / Đội xe">
+                <input
+                  required
+                  placeholder="VD: Giao Hàng Nhanh (GHN)"
+                  className={inputClass}
+                  value={carrierName}
+                  onChange={(e) => setCarrierName(e.target.value)}
+                />
+              </Field>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="Phạm vi phục vụ">
+                  <select
+                    className={inputClass}
+                    value={carrierServiceType}
+                    onChange={(e) =>
+                      setCarrierServiceType(e.target.value as "NOI_TINH" | "LIEN_TINH" | "TOAN_QUOC")
+                    }
+                  >
+                    <option value="TOAN_QUOC">{vnLabel("TOAN_QUOC")}</option>
+                    <option value="LIEN_TINH">{vnLabel("LIEN_TINH")}</option>
+                    <option value="NOI_TINH">{vnLabel("NOI_TINH")}</option>
+                  </select>
+                </Field>
+                <Field label="Số điện thoại / Hotline">
+                  <input
+                    placeholder="VD: 1900 636677"
+                    className={inputClass}
+                    value={carrierPhone}
+                    onChange={(e) => setCarrierPhone(e.target.value)}
+                  />
+                </Field>
+              </div>
+              <Field label="Mẫu đường dẫn tra cứu vận đơn (chứa {code})">
+                <input
+                  placeholder="https://donhang.ghn.vn/?order_code={code}"
+                  className={`${inputClass} font-mono text-xs`}
+                  value={carrierTrackingTpl}
+                  onChange={(e) => setCarrierTrackingTpl(e.target.value)}
+                />
+              </Field>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" onClick={() => setCarrierModalOpen(false)} disabled={savingCarrier}>
+                  Hủy
+                </Button>
+                <Button type="submit" disabled={savingCarrier}>
+                  {savingCarrier && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
+                  {editingCarrier ? "Lưu cập nhật" : "Thêm đối tác"}
+                </Button>
+              </div>
+            </form>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {/* CONFIRM DIALOG: DELETE 3PL CARRIER */}
+      {deleteCarrierTarget && (
+        <ConfirmDialog
+          open={Boolean(deleteCarrierTarget)}
+          title={`Xác nhận xóa đối tác ${deleteCarrierTarget.name}?`}
+          description={
+            <span>
+              Nếu đối tác này đã từng vận chuyển đơn hàng cho shop, hệ thống sẽ chuyển sang trạng thái <strong>Ngừng hợp tác</strong> để giữ nguyên lịch sử vận đơn.
+            </span>
+          }
+          tone="danger"
+          confirmLabel="Xác nhận xóa / ngừng hợp tác"
+          loading={savingCarrier}
+          onConfirm={handleDeleteCarrier}
+          onClose={() => setDeleteCarrierTarget(null)}
+        />
       )}
 
       {/* MODAL: AUDIT LOG DETAIL */}

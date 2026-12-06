@@ -8,8 +8,8 @@ export const SHOP_SUPPORT = {
   email: "nguyenvukhanh392@gmail.com",
   hours: "08:00 - 22:00 (Thứ 2 - Chủ nhật)",
   showroomName: "YoFaSo Atelier Flagship Đà Nẵng",
-  showroomAddress: "48 Cao Thắng, Thanh Bình, Hải Châu, Đà Nẵng",
-  mapsQuery: "48 Cao Thắng, Hải Châu, Đà Nẵng",
+  showroomAddress: "162 Lê Duẩn, Hải Châu, Đà Nẵng",
+  mapsQuery: "162 Lê Duẩn, Hải Châu, Đà Nẵng",
 } as const;
 
 export const SIZE_GUIDE_ROWS = [
@@ -46,7 +46,7 @@ export const SUPPORT_FAQS = [
 ] as const;
 
 export const RETURN_POLICY_POINTS = [
-  "Đổi size hoặc đổi mẫu miễn phí trong vòng 30 ngày kể từ ngày nhận hàng.",
+  "Đổi size hoặc đổi mẫu miễn phí trong vòng 7 ngày kể từ ngày nhận hàng.",
   "Hỗ trợ linh hoạt O2O: gửi đổi Online hoặc mang trực tiếp ra Showroom kèm mã đơn hàng (DH...).",
   "Sản phẩm đổi trả còn nguyên tem mác, chưa qua giặt ủi hoặc hư hại do sử dụng.",
   "Hoàn tiền nhanh trong 1–3 ngày làm việc đối với đơn đã thanh toán chuyển khoản VietQR.",

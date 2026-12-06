@@ -29,6 +29,7 @@ import {
   mapApiProduct,
   type UnifiedProduct,
 } from "./ProductCard";
+import { PriceRangeSlider } from "./PriceRangeSlider";
 
 export interface CatalogPickerModalProps {
   visible: boolean;
@@ -61,6 +62,18 @@ export function CatalogPickerModal({
 }: CatalogPickerModalProps) {
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
+
+  // Debounce realtime search (300ms) while typing
+  useEffect(() => {
+    if (!visible) return;
+    const trimmed = q.trim();
+    if (trimmed === search) return;
+    const timer = setTimeout(() => {
+      setPage(0);
+      setSearch(trimmed);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [visible, q, search]);
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [selectedColor, setSelectedColor] = useState<string>("");
   const [selectedFit, setSelectedFit] = useState<string>("");
@@ -68,6 +81,31 @@ export function CatalogPickerModal({
     "newest" | "best_selling" | "price_asc" | "price_desc"
   >("newest");
   const [filterOpen, setFilterOpen] = useState(false);
+  const [priceBoundMax, setPriceBoundMax] = useState<number>(2_000_000);
+  const [appliedPriceRange, setAppliedPriceRange] = useState<[number, number] | null>(null);
+  const [draftPriceRange, setDraftPriceRange] = useState<[number, number]>([0, 2_000_000]);
+  const [isSlidingPrice, setIsSlidingPrice] = useState(false);
+
+  useEffect(() => {
+    if (!visible) return;
+    let active = true;
+    api<{ priceRange?: { min?: number; max?: number; actualMax?: number } }>("/catalog/filters")
+      .then((res) => {
+        if (!active) return;
+        const rawMax = Number(res?.priceRange?.max || res?.priceRange?.actualMax || 0);
+        if (rawMax > 0) {
+          const ceilMax = Math.max(1_000_000, Math.ceil(rawMax / 100_000) * 100_000);
+          setPriceBoundMax(ceilMax);
+          setDraftPriceRange((prev) =>
+            prev[0] === 0 && prev[1] === 2_000_000 ? [0, ceilMax] : [prev[0], Math.min(prev[1], ceilMax)]
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [visible]);
 
   const [page, setPage] = useState(0);
   const [items, setItems] = useState<UnifiedProduct[]>([]);
@@ -123,6 +161,10 @@ export function CatalogPickerModal({
       if (selectedCategory !== "all") params.append("vtonCategory", selectedCategory);
       if (selectedColor) params.append("color", selectedColor);
       if (selectedFit) params.append("fit", selectedFit);
+      if (appliedPriceRange) {
+        if (appliedPriceRange[0] > 0) params.append("minPrice", String(appliedPriceRange[0]));
+        if (appliedPriceRange[1] < priceBoundMax) params.append("maxPrice", String(appliedPriceRange[1]));
+      }
       params.append("sort", sortOption);
       params.append("page", String(targetPage));
       params.append("limit", "20");
@@ -153,7 +195,18 @@ export function CatalogPickerModal({
         setRefreshing(false);
       }
     },
-    [visible, lockedGender, search, selectedCategory, selectedColor, selectedFit, sortOption, showToast]
+    [
+      visible,
+      lockedGender,
+      search,
+      selectedCategory,
+      selectedColor,
+      selectedFit,
+      appliedPriceRange,
+      priceBoundMax,
+      sortOption,
+      showToast,
+    ]
   );
 
   useEffect(() => {
@@ -217,7 +270,9 @@ export function CatalogPickerModal({
   const visibleCategories = CATEGORY_CARDS.filter(
     (c) => !(lockedGender === "NAM" && c.id === "dress")
   );
-  const hasActiveFilter = Boolean(selectedColor || selectedFit || sortOption !== "newest");
+  const hasActiveFilter = Boolean(
+    selectedColor || selectedFit || appliedPriceRange !== null || sortOption !== "newest"
+  );
 
   const renderItem = useCallback(
     ({ item, index }: { item: UnifiedProduct; index: number }) => {
@@ -453,7 +508,12 @@ export function CatalogPickerModal({
                 </Pressable>
               </View>
 
-              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={st.filterBody}>
+              <ScrollView
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={st.filterBody}
+                scrollEnabled={!isSlidingPrice}
+                keyboardShouldPersistTaps="handled"
+              >
                 <Text style={st.sheetSectionTitle}>Sắp xếp theo</Text>
                 <View style={st.sheetOptionsWrap}>
                   {[
@@ -481,6 +541,21 @@ export function CatalogPickerModal({
                     </Pressable>
                   ))}
                 </View>
+
+                <PriceRangeSlider
+                  min={0}
+                  max={priceBoundMax}
+                  step={10000}
+                  value={draftPriceRange}
+                  onChange={setDraftPriceRange}
+                  onChangeEnd={(rng) =>
+                    setAppliedPriceRange(
+                      rng[0] <= 0 && rng[1] >= priceBoundMax ? null : rng
+                    )
+                  }
+                  onSlidingChange={setIsSlidingPrice}
+                  label="Khoảng giá (VNĐ)"
+                />
 
                 <Text style={st.sheetSectionTitle}>Gam màu chủ đạo</Text>
                 <View style={st.sheetOptionsWrap}>
@@ -549,6 +624,8 @@ export function CatalogPickerModal({
                       setSelectedFit("");
                       setSelectedCategory("all");
                       setSortOption("newest");
+                      setDraftPriceRange([0, priceBoundMax]);
+                      setAppliedPriceRange(null);
                       setFilterOpen(false);
                     }}
                     style={st.resetFiltersBtn}
@@ -556,7 +633,14 @@ export function CatalogPickerModal({
                     <Text style={st.resetFiltersBtnText}>Đặt lại</Text>
                   </Pressable>
                   <Pressable
-                    onPress={() => setFilterOpen(false)}
+                    onPress={() => {
+                      setAppliedPriceRange(
+                        draftPriceRange[0] <= 0 && draftPriceRange[1] >= priceBoundMax
+                          ? null
+                          : draftPriceRange
+                      );
+                      setFilterOpen(false);
+                    }}
                     style={st.applyFiltersBtn}
                   >
                     <Text style={st.applyFiltersBtnText}>Áp dụng bộ lọc</Text>

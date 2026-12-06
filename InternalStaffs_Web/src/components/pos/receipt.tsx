@@ -20,7 +20,7 @@ export function Receipt({ order }: { order: Order }) {
       <header className="space-y-1 text-center">
         <h2 className="text-lg font-bold">YOFASO SHOP</h2>
         <p className="text-[11px] text-muted-foreground">THỜI TRANG THÔNG MINH & VTON</p>
-        <p>48 Cao Thắng, Q. Hải Châu, TP. Đà Nẵng</p>
+        <p>162 Lê Duẩn, Q. Hải Châu, TP. Đà Nẵng</p>
         <p>Hotline: 0905.123.456</p>
         <p className="pt-2 font-bold text-accent-hover">
           {displayId.startsWith("DH") ? displayId : `#POS-${displayId}`}

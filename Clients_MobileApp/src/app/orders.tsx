@@ -31,6 +31,7 @@ const TABS: { id: "all" | TrangThaiDonHang; label: string }[] = [
   { id: "DANG_GIAO_HANG", label: "Đang giao" },
   { id: "HOAN_TAT", label: "Hoàn tất" },
   { id: "DA_HUY", label: "Đã huỷ" },
+  { id: "TRA_HANG", label: "Trả hàng" },
 ];
 
 const ORDER_DATE_FORMATTER = new Intl.DateTimeFormat("vi-VN", {
@@ -72,9 +73,11 @@ export default function OrdersScreen() {
               size: String(l.size || "M"),
               soLuong: Number(l.quantity || l.soLuong || 1),
             })),
-            phuongThuc: (String(r.paymentMethod || "").includes("VIETQR")
+            phuongThuc: (String(r.paymentMethod || "") === "DIEM_THUONG"
+              ? "DIEM_THUONG"
+              : String(r.paymentMethod || "").includes("VIETQR")
               ? "VIETQR"
-              : "COD") as "COD" | "VIETQR",
+              : "COD") as "COD" | "VIETQR" | "DIEM_THUONG",
             trangThai: (r.status as TrangThaiDonHang) || "CHO_XAC_NHAN",
             tongTien: Number(r.total ?? r.totalAmount ?? r.collectAmount ?? 0),
           }))
@@ -175,7 +178,11 @@ export default function OrdersScreen() {
         <View style={st.cardFooter}>
           <View style={st.paymentInfo}>
             <Text style={st.paymentLabel}>
-              {item.phuongThuc === "VIETQR" ? "VietQR 24/7" : "Thanh toán khi nhận (COD)"}
+              {item.phuongThuc === "DIEM_THUONG"
+                ? "Đổi điểm thưởng (0đ)"
+                : item.phuongThuc === "VIETQR"
+                ? "VietQR 24/7"
+                : "Thanh toán khi nhận (COD)"}
             </Text>
             <View style={st.totalRow}>
               <Text style={st.totalLabel}>Tổng tiền: </Text>
