@@ -24,6 +24,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { PriceRangeSlider } from "@/components/ui/price-range-slider";
 import {
   Dialog,
   DialogContent,
@@ -50,6 +51,9 @@ import {
 } from "@/components/admin/product-color-area-card";
 import { api, ApiError, catalogImage, requestKey } from "@/lib/api";
 import { pushToast } from "@/lib/feedback";
+import { matchesAny } from "@/lib/search";
+import { usePersistedState } from "@/hooks/use-persisted-state";
+import { useAuth } from "@/lib/auth";
 
 const toast = {
   success: (t: { title: string; detail?: string }) => pushToast({ tone: "success", ...t }),
@@ -102,10 +106,12 @@ interface AdminProductRow {
   subtype: string;
   status: ProductStatus;
   minPrice?: number | null;
+  maxPrice?: number | null;
   originalPrice?: number | null;
   coverUrl?: string | null;
   adminCoverUrl?: string | null;
   sku?: string;
+  skus?: string[];
   colorSwatches?: { hex: string; name: string }[];
   totalStock?: number;
   variantCount?: number;
@@ -527,6 +533,7 @@ export function ProductCrudStudio({
   isActive?: boolean;
   onAuditLog: (action: string, reason: string) => void;
 }) {
+  const { user } = useAuth();
   const [view, setView] = useState<"list" | "editor">("list");
   const [products, setProducts] = useState<AdminProductRow[]>([]);
   const [categories, setCategories] = useState<CategoryOption[]>([]);
@@ -540,13 +547,35 @@ export function ProductCrudStudio({
   const [vtonFilter, setVtonFilter] = useState<string>("");
   const [parentCategoryFilter, setParentCategoryFilter] = useState<string>("");
   const [categoryFilter, setCategoryFilter] = useState<string>("");
+  const [apiPriceMax, setApiPriceMax] = useState<number>(0);
+  const [priceRange, setPriceRange] = useState<[number, number] | null>(null);
   const [page, setPage] = useState(1);
   const pageSize = 10;
 
-  // Form tạo/sửa sản phẩm
-  const [form, setForm] = useState<EditorFormState>(() =>
-    emptyEditorForm("")
+  // Form tạo/sửa sản phẩm (lưu nháp tạo mới vào localStorage TTL 7 ngày để không mất khi F5)
+  const [savedDraft, setSavedDraft, { clear: clearProductDraft }] = usePersistedState<EditorFormState | null>(
+    "admin:product-draft",
+    null,
+    { userId: user?.code, ttlMs: 7 * 24 * 60 * 60 * 1000, debounceMs: 300 },
   );
+  const [form, setForm] = useState<EditorFormState>(() => emptyEditorForm(""));
+
+  useEffect(() => {
+    if (view === "editor" && !form.productId && (form.name.trim() || form.description.trim() || form.areas.length > 0)) {
+      const sanitized: EditorFormState = {
+        ...form,
+        areas: form.areas.map((a) => ({
+          ...a,
+          originalUrl: a.originalUrl.startsWith("blob:") ? "" : a.originalUrl,
+        })),
+        referenceImages: form.referenceImages.map((r) => ({
+          ...r,
+          url: r.url.startsWith("blob:") ? "" : r.url,
+        })),
+      };
+      setSavedDraft(sanitized);
+    }
+  }, [view, form, setSavedDraft]);
   const [generatingDesc, setGeneratingDesc] = useState(false);
   const [editorParentCategory, setEditorParentCategory] = useState<string>("DM000001");
   const [detailModalOpen, setDetailModalOpen] = useState(false);
@@ -602,6 +631,7 @@ export function ProductCrudStudio({
       api<{
         categories?: CategoryOption[];
         shelves?: { value: string; label: string }[];
+        priceRange?: { min?: number; max?: number; actualMax?: number };
       }>("/staff/product-filters"),
       api<CategoryOption[]>("/catalog/categories").catch(() => []),
     ]);
@@ -617,6 +647,7 @@ export function ProductCrudStudio({
       items: Array.isArray(prodRes) ? prodRes : [],
       categories: loadedCats,
       shelves: mergedShelves,
+      priceMax: Number(filterRes?.priceRange?.max || filterRes?.priceRange?.actualMax || 0),
     };
   }, []);
 
@@ -627,6 +658,7 @@ export function ProductCrudStudio({
       setProducts(data.items);
       setCategories(data.categories);
       setShelves(data.shelves);
+      if (data.priceMax > 0) setApiPriceMax(data.priceMax);
       setBackendOffline(false);
     } catch (err) {
       if (err instanceof ApiError && (err.status === 0 || err.status === 502 || err.status === 401)) {
@@ -651,6 +683,7 @@ export function ProductCrudStudio({
         setProducts(data.items);
         setCategories(data.categories);
         setShelves(data.shelves);
+        if (data.priceMax > 0) setApiPriceMax(data.priceMax);
         setBackendOffline(false);
       })
       .catch((err) => {
@@ -706,9 +739,30 @@ export function ProductCrudStudio({
     }));
   }, [categories, parentCategoryFilter]);
 
-  // Lọc danh sách client-side sau khi tải từ Backend để tìm tức thời theo Tên / Mã SP / SKU
+  const priceBoundMax = useMemo(() => {
+    const productMax = products.reduce(
+      (acc, p) => Math.max(acc, Number(p.maxPrice ?? p.minPrice ?? 0)),
+      0
+    );
+    const raw = Math.max(apiPriceMax, productMax);
+    if (raw <= 0) return 2_000_000;
+    return Math.max(1_000_000, Math.ceil(raw / 100_000) * 100_000);
+  }, [apiPriceMax, products]);
+
+  const activePriceRange: [number, number] = priceRange ?? [0, priceBoundMax];
+  const isPriceFiltered =
+    priceRange !== null && (priceRange[0] > 0 || priceRange[1] < priceBoundMax);
+  const hasAnyFilter = Boolean(
+    searchText.trim() ||
+      statusFilter ||
+      vtonFilter ||
+      parentCategoryFilter ||
+      categoryFilter ||
+      isPriceFiltered
+  );
+
+  // Lọc danh sách client-side sau khi tải từ Backend để tìm tức thời theo Tên / Mã SP / SKU / Khoảng giá
   const filteredProducts = useMemo(() => {
-    const q = searchText.trim().toLowerCase();
     return products.filter((p) => {
       if (statusFilter && p.status !== statusFilter) return false;
       if (vtonFilter && p.vtonCategory !== vtonFilter) return false;
@@ -721,13 +775,30 @@ export function ProductCrudStudio({
           return false;
         }
       }
-      if (q) {
-        const hay = `${p.productId} ${p.name} ${p.sku ?? ""} ${p.material ?? ""}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+      if (isPriceFiltered && priceRange) {
+        const pMin = p.minPrice != null ? Number(p.minPrice) : null;
+        const pMax = p.maxPrice != null ? Number(p.maxPrice) : pMin;
+        if (pMin === null || pMax === null) return false;
+        if (pMax < priceRange[0] || pMin > priceRange[1]) return false;
+      }
+      if (searchText.trim()) {
+        if (!matchesAny(searchText, p.productId, p.name, p.sku, p.material, ...(p.skus ?? []))) {
+          return false;
+        }
       }
       return true;
     });
-  }, [products, searchText, statusFilter, vtonFilter, parentCategoryFilter, categoryFilter, isCategoryDescendantOf]);
+  }, [
+    products,
+    searchText,
+    statusFilter,
+    vtonFilter,
+    parentCategoryFilter,
+    categoryFilter,
+    isCategoryDescendantOf,
+    isPriceFiltered,
+    priceRange,
+  ]);
 
   const totalPages = Math.max(1, Math.ceil(filteredProducts.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -986,6 +1057,16 @@ export function ProductCrudStudio({
 
   const startCreate = () => {
     createRequests.current.clear();
+    if (savedDraft && !savedDraft.productId) {
+      setForm(savedDraft);
+      setEditorParentCategory(getRootCategoryId(savedDraft.categoryId || "DM000019"));
+      toast.info({
+        title: "Đã khôi phục bản nháp sản phẩm chưa lưu",
+        detail: savedDraft.name || "Tiếp tục chỉnh sửa bản nháp trước khi F5.",
+      });
+      setView("editor");
+      return;
+    }
     const parentId = parentCategories[0]?.value || "DM000001";
     setEditorParentCategory(parentId);
     const firstLeaf = categories.find(
@@ -1522,6 +1603,7 @@ export function ProductCrudStudio({
 
       toast.success({ title: action, detail: `${form.name} · ${pid}` });
       onAuditLog(action, pid);
+      if (!form.productId) clearProductDraft();
       await loadCatalogData();
       setView("list");
     } catch (err) {
@@ -1810,108 +1892,154 @@ export function ProductCrudStudio({
       {view === "list" && (
         <div className="space-y-4">
           {/* Thanh tìm kiếm & bộ lọc */}
-          <div className="grid gap-2.5 rounded-xl border border-border bg-surface p-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-              <input
-                type="search"
-                aria-label="Tìm theo tên sản phẩm, mã SP hoặc SKU"
-                placeholder="Tìm tên, mã SP, SKU…"
-                value={searchText}
+          <div className="space-y-3.5 rounded-xl border border-border bg-surface p-3.5">
+            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+                <input
+                  type="search"
+                  aria-label="Tìm theo tên sản phẩm, mã SP hoặc SKU"
+                  placeholder="Tìm tên, mã SP, SKU…"
+                  value={searchText}
+                  onChange={(e) => {
+                    setSearchText(e.target.value);
+                    setPage(1);
+                  }}
+                  className={`${inputClass} pl-9 text-xs sm:text-sm px-2.5`}
+                />
+              </div>
+
+              <select
+                aria-label="Lọc theo trạng thái sản phẩm"
+                className={`${inputClass} text-xs sm:text-sm px-2.5`}
+                value={statusFilter}
                 onChange={(e) => {
-                  setSearchText(e.target.value);
+                  setStatusFilter(e.target.value);
                   setPage(1);
                 }}
-                className={`${inputClass} pl-9 text-xs sm:text-sm px-2.5`}
-              />
+              >
+                <option value="">Tất cả trạng thái</option>
+                {PRODUCT_STATUS_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Lọc theo phân loại VTON"
+                className={`${inputClass} text-xs sm:text-sm px-2.5`}
+                value={vtonFilter}
+                onChange={(e) => {
+                  setVtonFilter(e.target.value);
+                  setPage(1);
+                }}
+              >
+                <option value="">Tất cả VTON</option>
+                {VTON_CATEGORY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+
+              {/* Lọc danh mục cha (Thời trang Nam / Nữ...) */}
+              <select
+                aria-label="Lọc theo danh mục cha"
+                className={`${inputClass} text-xs sm:text-sm px-2.5`}
+                value={parentCategoryFilter}
+                onChange={(e) => {
+                  setParentCategoryFilter(e.target.value);
+                  setCategoryFilter("");
+                  setPage(1);
+                }}
+              >
+                <option value="">Tất cả danh mục cha</option>
+                {parentCategories.map((c) => (
+                  <option key={c.value} value={c.value}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+
+              {/* Lọc danh mục con (chỉ chọn sau khi chọn danh mục cha) */}
+              <select
+                aria-label="Lọc theo danh mục con"
+                className={`${inputClass} text-xs sm:text-sm px-2.5 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-muted/40`}
+                value={categoryFilter}
+                disabled={!parentCategoryFilter}
+                onChange={(e) => {
+                  setCategoryFilter(e.target.value);
+                  setPage(1);
+                }}
+              >
+                <option value="">
+                  {parentCategoryFilter ? "Tất cả danh mục con" : "Chọn danh mục cha trước"}
+                </option>
+                {groupedChildCategories.map((group) =>
+                  group.children.length > 0 ? (
+                    <optgroup key={group.category.value} label={group.category.label}>
+                      <option value={group.category.value}>
+                        Tất cả {group.category.label}
+                      </option>
+                      {group.children.map((sub) => (
+                        <option key={sub.value} value={sub.value}>
+                          {sub.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ) : (
+                    <option key={group.category.value} value={group.category.value}>
+                      {group.category.label}
+                    </option>
+                  )
+                )}
+              </select>
             </div>
 
-            <select
-              aria-label="Lọc theo trạng thái sản phẩm"
-              className={`${inputClass} text-xs sm:text-sm px-2.5`}
-              value={statusFilter}
-              onChange={(e) => {
-                setStatusFilter(e.target.value);
-                setPage(1);
-              }}
-            >
-              <option value="">Tất cả trạng thái</option>
-              {PRODUCT_STATUS_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+            <div className="flex flex-col gap-3 border-t border-border/70 pt-3 lg:flex-row lg:items-end lg:justify-between">
+              <PriceRangeSlider
+                min={0}
+                max={priceBoundMax}
+                step={10000}
+                value={activePriceRange}
+                onChange={(next) => {
+                  setPriceRange(
+                    next[0] <= 0 && next[1] >= priceBoundMax ? null : next
+                  );
+                  setPage(1);
+                }}
+                label="Khoảng giá (VNĐ)"
+                className="w-full lg:max-w-lg"
+              />
 
-            <select
-              aria-label="Lọc theo phân loại VTON"
-              className={`${inputClass} text-xs sm:text-sm px-2.5`}
-              value={vtonFilter}
-              onChange={(e) => {
-                setVtonFilter(e.target.value);
-                setPage(1);
-              }}
-            >
-              <option value="">Tất cả VTON</option>
-              {VTON_CATEGORY_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-
-            {/* Lọc danh mục cha (Thời trang Nam / Nữ...) */}
-            <select
-              aria-label="Lọc theo danh mục cha"
-              className={`${inputClass} text-xs sm:text-sm px-2.5`}
-              value={parentCategoryFilter}
-              onChange={(e) => {
-                setParentCategoryFilter(e.target.value);
-                setCategoryFilter("");
-                setPage(1);
-              }}
-            >
-              <option value="">Tất cả danh mục cha</option>
-              {parentCategories.map((c) => (
-                <option key={c.value} value={c.value}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
-
-            {/* Lọc danh mục con (chỉ chọn sau khi chọn danh mục cha) */}
-            <select
-              aria-label="Lọc theo danh mục con"
-              className={`${inputClass} text-xs sm:text-sm px-2.5 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-muted/40`}
-              value={categoryFilter}
-              disabled={!parentCategoryFilter}
-              onChange={(e) => {
-                setCategoryFilter(e.target.value);
-                setPage(1);
-              }}
-            >
-              <option value="">
-                {parentCategoryFilter ? "Tất cả danh mục con" : "Chọn danh mục cha trước"}
-              </option>
-              {groupedChildCategories.map((group) =>
-                group.children.length > 0 ? (
-                  <optgroup key={group.category.value} label={group.category.label}>
-                    <option value={group.category.value}>
-                      Tất cả {group.category.label}
-                    </option>
-                    {group.children.map((sub) => (
-                      <option key={sub.value} value={sub.value}>
-                        {sub.label}
-                      </option>
-                    ))}
-                  </optgroup>
-                ) : (
-                  <option key={group.category.value} value={group.category.value}>
-                    {group.category.label}
-                  </option>
-                )
-              )}
-            </select>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground lg:justify-end">
+                <span>
+                  Hiển thị{" "}
+                  <b className="font-mono text-foreground">{filteredProducts.length}</b> /{" "}
+                  <span className="font-mono">{products.length}</span> sản phẩm
+                </span>
+                {hasAnyFilter && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setSearchText("");
+                      setStatusFilter("");
+                      setVtonFilter("");
+                      setParentCategoryFilter("");
+                      setCategoryFilter("");
+                      setPriceRange(null);
+                      setPage(1);
+                    }}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    Xóa bộ lọc
+                  </Button>
+                )}
+              </div>
+            </div>
           </div>
 
           {/* Bảng danh sách sản phẩm */}

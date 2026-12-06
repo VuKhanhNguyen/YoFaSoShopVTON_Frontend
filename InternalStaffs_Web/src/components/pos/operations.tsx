@@ -2,22 +2,30 @@
 
 import { useEffect, useState } from "react";
 import {
+  ArrowDownCircle,
+  ArrowUpCircle,
   Banknote,
   CheckCircle2,
   Download,
   Loader2,
+  Pencil,
+  Plus,
   QrCode,
   RefreshCw,
   RotateCcw,
+  Search,
+  Trash2,
   XCircle,
 } from "lucide-react";
 import { pushToast } from "@/lib/feedback";
 import { Button } from "@/components/ui/button";
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Receipt } from "./receipt";
 import { api } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { usePersistedState } from "@/hooks/use-persisted-state";
+import { matchesSearch } from "@/lib/search";
 import { countCash, DENOMINATIONS, type Order } from "@/lib/pos-workflows";
 import { type BienThe, vnd } from "@/lib/pos";
 import { vnLabel } from "@/lib/vietnamese-labels";
@@ -48,6 +56,18 @@ interface CodSettlementItem {
   transferContent?: string;
 }
 
+interface CashMovementItem {
+  id: string;
+  shiftId: string;
+  type: "THU" | "CHI" | string;
+  category: string;
+  amount: number;
+  orderId?: string | null;
+  reason: string;
+  createdByName?: string;
+  createdAt: string;
+}
+
 export function Operations({
   initialTab,
   orders: localOrders,
@@ -65,15 +85,34 @@ export function Operations({
   onPrint: (order: Order) => void;
   onOrderUpdated?: () => void;
 }) {
+  const { user } = useAuth();
   const [tab, setTab] = useState<PosOperationsTab>(initialTab);
   const [search, setSearch] = useState("");
+  const [orderScope, setOrderScope] = useState<"current_shift" | "all" | "o2o_return">("current_shift");
+  const [paymentFilter, setPaymentFilter] = useState<string>("ALL");
+  const [o2oQuery, setO2oQuery] = useState("");
+  const [o2oResults, setO2oResults] = useState<Record<string, unknown>[]>([]);
+  const [searchingO2o, setSearchingO2o] = useState(false);
+
   const [dbOrders, setDbOrders] = useState<Record<string, unknown>[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(false);
-  const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
+  const [selectedOrder, setSelectedOrder] = useState<(Order & { shiftId?: string; paymentMethodRaw?: string; orderNote?: string }) | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [returning, setReturning] = useState(false);
-  const [returnConfirmId, setReturnConfirmId] = useState<string | number | null>(null);
+  const [returnModalOrder, setReturnModalOrder] = useState<{ id: string; channel?: string; paymentMethod?: string } | null>(null);
+  const [returnRestock, setReturnRestock] = useState(true);
+  const [returnReason, setReturnReason] = useState("");
+  const [returnRefundMethod, setReturnRefundMethod] = useState<"TIEN_MAT" | "CHUYEN_KHOAN">("TIEN_MAT");
   const [downloadingPdf, setDownloadingPdf] = useState(false);
+
+  // Edit POS Order modal (current open shift only)
+  const [editOrderOpen, setEditOrderOpen] = useState(false);
+  const [editRecipientName, setEditRecipientName] = useState("");
+  const [editPhone, setEditPhone] = useState("");
+  const [editPaymentMethod, setEditPaymentMethod] = useState<"TIEN_MAT_TAI_QUAY" | "VIETQR_TAI_QUAY">("TIEN_MAT_TAI_QUAY");
+  const [editTransactionRef, setEditTransactionRef] = useState("");
+  const [editReason, setEditReason] = useState("");
+  const [savingOrderEdit, setSavingOrderEdit] = useState(false);
 
   // COD settlements state
   const [settlements, setSettlements] = useState<CodSettlementItem[]>([]);
@@ -83,7 +122,7 @@ export function Operations({
   const [rejectTarget, setRejectTarget] = useState<CodSettlementItem | null>(null);
   const [rejectReason, setRejectReason] = useState("");
 
-  // Shift state
+  // Shift state + Cash In/Out slips
   const [shiftData, setShiftData] = useState<{
     shiftId: string;
     openingCash: number;
@@ -91,12 +130,35 @@ export function Operations({
     vietQrSales: number;
     codCashIn: number;
     codSettlementCount: number;
+    otherCashIn: number;
+    cashRefunds: number;
+    otherCashOut: number;
+    cashMovements: CashMovementItem[];
     expectedCash: number;
     status: string;
   } | null>(null);
   const [loadingShift, setLoadingShift] = useState(false);
-  const [counts, setCounts] = useState<Record<number, number>>({});
-  const [note, setNote] = useState("");
+  const [cashSlipOpen, setCashSlipOpen] = useState(false);
+  const [slipType, setSlipType] = useState<"THU" | "CHI">("CHI");
+  const [slipCategory, setSlipCategory] = useState<string>("CHI_VAN_HANH");
+  const [slipAmount, setSlipAmount] = useState("");
+  const [slipReason, setSlipReason] = useState("");
+  const [savingSlip, setSavingSlip] = useState(false);
+
+  const [shiftCountDraft, setShiftCountDraft, shiftCountMeta] = usePersistedState<{
+    counts: Record<number, number>;
+    note: string;
+  }>(
+    `pos:shift-count:${currentShiftId || "current"}`,
+    { counts: {}, note: "" },
+    { userId: user?.code, enabled: Boolean(user?.code) },
+  );
+  const counts = shiftCountDraft.counts;
+  const note = shiftCountDraft.note;
+  const setCounts = (next: Record<number, number>) =>
+    setShiftCountDraft((prev) => ({ ...prev, counts: next }));
+  const setNote = (next: string) =>
+    setShiftCountDraft((prev) => ({ ...prev, note: next }));
 
   useEffect(() => {
     setTab(initialTab);
@@ -105,12 +167,35 @@ export function Operations({
   const fetchOrders = async () => {
     setLoadingOrders(true);
     try {
-      const res = await api<Record<string, unknown>[]>("/staff/orders?limit=30");
+      const res = await api<Record<string, unknown>[]>("/staff/orders?size=100");
       if (Array.isArray(res)) setDbOrders(res);
     } catch {
       // fallback
     } finally {
       setLoadingOrders(false);
+    }
+  };
+
+  const handleSearchO2oReturn = async (qOverride?: string) => {
+    const q = (qOverride ?? o2oQuery).trim();
+    if (q.length < 2) {
+      setO2oResults([]);
+      return;
+    }
+    setSearchingO2o(true);
+    try {
+      const res = await api<Record<string, unknown>[]>(
+        `/staff/orders/return-lookup?q=${encodeURIComponent(q)}`,
+      );
+      setO2oResults(Array.isArray(res) ? res : []);
+    } catch (err: unknown) {
+      pushToast({
+        tone: "error",
+        title: "Không tra cứu được đơn đổi trả",
+        detail: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setSearchingO2o(false);
     }
   };
 
@@ -141,6 +226,10 @@ export function Operations({
           vietQrSales: Number(res.vietQrSales) || 0,
           codCashIn: Number(res.codCashIn) || 0,
           codSettlementCount: Number(res.codSettlementCount) || 0,
+          otherCashIn: Number(res.otherCashIn) || 0,
+          cashRefunds: Number(res.cashRefunds) || 0,
+          otherCashOut: Number(res.otherCashOut) || 0,
+          cashMovements: Array.isArray(res.cashMovements) ? (res.cashMovements as CashMovementItem[]) : [],
           expectedCash: Number(res.expectedCash) || 0,
           status: String(res.status || shiftStatus),
         });
@@ -232,14 +321,17 @@ export function Operations({
       if (res) {
         const items = Array.isArray(res.items) ? res.items : [];
         const pm = String(res.paymentMethod || "");
-        const orderObj: Order = {
+        const orderObj = {
           id: String(res.orderId || id),
           orderId: String(res.orderId || id),
           created: String(res.createdAt || res.created || new Date().toISOString()),
           customerName: String(res.recipientName || orderSummary.recipientName || "Khách tại quầy"),
           customerPhone: String(res.phone || orderSummary.phone || ""),
           cashierId: String(res.cashierId || orderSummary.cashierId || "Thu ngân"),
-          method: pm === "DIEM_THUONG" ? "POINTS" : pm.includes("VIETQR") ? "QR" : "CASH",
+          method: (pm === "DIEM_THUONG" ? "POINTS" : pm.includes("VIETQR") ? "QR" : "CASH") as Order["method"],
+          paymentMethodRaw: pm,
+          shiftId: res.shiftId ? String(res.shiftId) : orderSummary.shiftId ? String(orderSummary.shiftId) : undefined,
+          orderNote: res.orderNote ? String(res.orderNote) : undefined,
           discount: Number(res.discount) || 0,
           pointsUsed: Number(res.pointsRedeemed ?? res.redeemedPoints ?? 0) || 0,
           total: Number(res.total) || Number(orderSummary.total) || 0,
@@ -288,17 +380,32 @@ export function Operations({
     }
   };
 
-  const handleReturnOrder = async (orderId: string | number) => {
+  const handleReturnOrder = async () => {
+    if (!returnModalOrder) return;
     setReturning(true);
     try {
-      await api(`/staff/orders/${encodeURIComponent(orderId)}/receive-return`, "POST");
+      await api(
+        `/staff/orders/${encodeURIComponent(returnModalOrder.id)}/receive-return`,
+        "POST",
+        {
+          restock: returnRestock,
+          reason: returnReason.trim() || "Khách đổi/trả hàng tại quầy POS",
+          refundMethod: returnRefundMethod,
+        },
+      );
       pushToast({
         tone: "success",
-        title: `Đã xử lý đổi trả thành công cho đơn #${orderId}`,
-        detail: "Tồn kho đã được hoàn lại vào hệ thống và ghi nhận sổ cái kho",
+        title: `Đã xử lý đổi trả thành công cho đơn #${returnModalOrder.id}`,
+        detail: returnRestock
+          ? "Đã hoàn lại tồn kho Single Pool và cập nhật sổ quỹ két ca (nếu hoàn tiền mặt)."
+          : "Đã chuyển sản phẩm vào Kho hàng lỗi (KhoHangLoi) chờ Chủ shop xử lý.",
       });
       void fetchOrders();
-      if (selectedOrder && (selectedOrder.id === orderId || selectedOrder.orderId === orderId)) {
+      void fetchShiftDetails();
+      if (orderScope === "o2o_return" && o2oQuery.trim().length >= 2) {
+        void handleSearchO2oReturn();
+      }
+      if (selectedOrder && (selectedOrder.id === returnModalOrder.id || selectedOrder.orderId === returnModalOrder.id)) {
         setSelectedOrder({ ...selectedOrder, status: "TRA_HANG" });
       }
       onOrderUpdated?.();
@@ -310,7 +417,114 @@ export function Operations({
       });
     } finally {
       setReturning(false);
-      setReturnConfirmId(null);
+      setReturnModalOrder(null);
+      setReturnReason("");
+      setReturnRestock(true);
+    }
+  };
+
+  const openEditOrderModal = () => {
+    if (!selectedOrder) return;
+    setEditRecipientName(selectedOrder.customerName || "");
+    setEditPhone(selectedOrder.customerPhone || "");
+    const pm = selectedOrder.paymentMethodRaw || (selectedOrder.method === "QR" ? "VIETQR_TAI_QUAY" : "TIEN_MAT_TAI_QUAY");
+    setEditPaymentMethod(pm === "VIETQR_TAI_QUAY" ? "VIETQR_TAI_QUAY" : "TIEN_MAT_TAI_QUAY");
+    setEditTransactionRef("");
+    setEditReason("");
+    setEditOrderOpen(true);
+  };
+
+  const handleSaveOrderEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedOrder) return;
+    if (!editReason.trim()) {
+      pushToast({ tone: "warning", title: "Bắt buộc nhập lý do chỉnh sửa đơn hàng" });
+      return;
+    }
+    const orderId = String(selectedOrder.orderId || selectedOrder.id);
+    setSavingOrderEdit(true);
+    try {
+      const canEditPayment =
+        selectedOrder.paymentMethodRaw !== "DIEM_THUONG" && selectedOrder.method !== "POINTS";
+      await api(`/pos/orders/${encodeURIComponent(orderId)}`, "PATCH", {
+        recipientName: editRecipientName.trim() || undefined,
+        phone: editPhone.trim() || undefined,
+        paymentMethod: canEditPayment ? editPaymentMethod : undefined,
+        transactionRef: editTransactionRef.trim() || undefined,
+        reason: editReason.trim(),
+      });
+      pushToast({
+        tone: "success",
+        title: `Đã cập nhật hóa đơn #${orderId}`,
+        detail: "Số liệu két ca đã tự động cập nhật và gửi thông báo kiểm toán tới Chủ shop (nếu đổi PTTT).",
+      });
+      setEditOrderOpen(false);
+      await fetchOrders();
+      await fetchShiftDetails();
+      await viewOrderDetail({ orderId });
+      onOrderUpdated?.();
+    } catch (err: unknown) {
+      pushToast({
+        tone: "error",
+        title: "Không thể chỉnh sửa hóa đơn POS",
+        detail: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setSavingOrderEdit(false);
+    }
+  };
+
+  const handleCreateCashSlip = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentShiftId) return;
+    const amt = Number(slipAmount);
+    if (!amt || amt <= 0 || !slipReason.trim()) {
+      pushToast({ tone: "warning", title: "Vui lòng nhập số tiền hợp lệ và lý do thu/chi" });
+      return;
+    }
+    setSavingSlip(true);
+    try {
+      await api(`/pos/shifts/${encodeURIComponent(currentShiftId)}/cash-movements`, "POST", {
+        type: slipType,
+        category: slipCategory,
+        amount: amt,
+        reason: slipReason.trim(),
+      });
+      pushToast({
+        tone: "success",
+        title: `Đã lập phiếu ${slipType === "THU" ? "Thu" : "Chi"} két ${vnd(amt)}`,
+        detail: "Tiền kỳ vọng két ca đã tự động cập nhật (không làm sai lệch Doanh thu bán hàng).",
+      });
+      setCashSlipOpen(false);
+      setSlipAmount("");
+      setSlipReason("");
+      await fetchShiftDetails();
+    } catch (err: unknown) {
+      pushToast({
+        tone: "error",
+        title: "Không thể lập phiếu thu/chi két",
+        detail: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setSavingSlip(false);
+    }
+  };
+
+  const handleDeleteCashSlip = async (slipId: string) => {
+    if (!currentShiftId) return;
+    try {
+      await api(
+        `/pos/shifts/${encodeURIComponent(currentShiftId)}/cash-movements/${encodeURIComponent(slipId)}`,
+        "DELETE",
+      );
+      pushToast({ tone: "info", title: `Đã xóa phiếu #${slipId}` });
+      await fetchShiftDetails();
+    } catch (err: unknown) {
+      pushToast({
+        tone: "error",
+        title: "Không thể xóa phiếu",
+        detail: err instanceof Error ? err.message : undefined,
+      });
     }
   };
 
@@ -337,19 +551,37 @@ export function Operations({
       });
       return;
     }
+    shiftCountMeta.clear();
     onCloseShift(counts, note);
   };
 
   const displayList: Record<string, unknown>[] =
-    dbOrders.length > 0 ? dbOrders : (localOrders as unknown as Record<string, unknown>[]);
+    orderScope === "o2o_return"
+      ? o2oResults
+      : dbOrders.length > 0
+        ? dbOrders
+        : (localOrders as unknown as Record<string, unknown>[]);
+
   const filteredOrders = displayList.filter((o) => {
-    const code = String(o.orderId || o.id || "");
-    const recipient = String(o.recipientName || o.customerName || "");
-    return (
-      code.toLowerCase().includes(search.toLowerCase()) ||
-      recipient.toLowerCase().includes(search.toLowerCase())
-    );
+    if (orderScope === "current_shift" && currentShiftId && o.shiftId && String(o.shiftId) !== currentShiftId) {
+      return false;
+    }
+    if (paymentFilter !== "ALL") {
+      const pm = String(o.paymentMethod || o.method || "");
+      if (pm !== paymentFilter) return false;
+    }
+    if (!search.trim()) return true;
+    const hay = `${String(o.orderId || o.id || "")} ${String(o.recipientName || o.customerName || "")} ${String(o.phone || o.customerPhone || "")}`;
+    return matchesSearch(hay, search);
   });
+
+  const canEditSelectedPosOrder = Boolean(
+    selectedOrder &&
+      selectedOrder.status === "HOAN_TAT" &&
+      (selectedOrder.channel || "TAI_QUAY_POS") === "TAI_QUAY_POS" &&
+      shiftStatus === "DANG_MO" &&
+      (!selectedOrder.shiftId || selectedOrder.shiftId === currentShiftId),
+  );
 
   return (
     <div className="space-y-5">
@@ -378,24 +610,86 @@ export function Operations({
       {/* TAB 1: ĐƠN HÀNG TẠI QUẦY & ĐỔI TRẢ */}
       {tab === "orders" && (
         <>
-          <div className="flex gap-2">
-            <Input
-              aria-label="Tìm hóa đơn"
-              placeholder="Tìm mã đơn hàng (DH...) hoặc tên khách hàng…"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="h-11 flex-1"
-            />
+          <div className="flex flex-wrap items-center gap-2">
             <Button
-              variant="outline"
-              onClick={() => void fetchOrders()}
-              disabled={loadingOrders}
-              className="h-11 gap-1.5"
+              size="sm"
+              variant={orderScope === "current_shift" ? "default" : "outline"}
+              onClick={() => setOrderScope("current_shift")}
+              className="h-8 text-xs"
             >
-              <RefreshCw className={`h-4 w-4 ${loadingOrders ? "animate-spin" : ""}`} />
-              Làm mới
+              Ca hiện tại
             </Button>
+            <Button
+              size="sm"
+              variant={orderScope === "all" ? "default" : "outline"}
+              onClick={() => setOrderScope("all")}
+              className="h-8 text-xs"
+            >
+              Tất cả hóa đơn của tôi
+            </Button>
+            <Button
+              size="sm"
+              variant={orderScope === "o2o_return" ? "default" : "outline"}
+              onClick={() => setOrderScope("o2o_return")}
+              className="h-8 text-xs gap-1"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Tra cứu đổi trả O2O (Online &amp; POS)
+            </Button>
+            {orderScope !== "o2o_return" && (
+              <select
+                aria-label="Lọc phương thức thanh toán"
+                value={paymentFilter}
+                onChange={(e) => setPaymentFilter(e.target.value)}
+                className="ml-auto h-8 rounded-md border border-border bg-surface px-2.5 text-xs outline-none focus:border-primary"
+              >
+                <option value="ALL">Mọi phương thức</option>
+                <option value="TIEN_MAT_TAI_QUAY">Tiền mặt tại quầy</option>
+                <option value="VIETQR_TAI_QUAY">VietQR tại quầy</option>
+                <option value="DIEM_THUONG">Điểm thưởng</option>
+              </select>
+            )}
           </div>
+
+          {orderScope === "o2o_return" ? (
+            <div className="flex gap-2">
+              <Input
+                aria-label="Tra cứu đơn O2O đổi trả"
+                placeholder="Nhập mã đơn (DH...), SĐT hoặc tên khách hàng (cả đơn Online App & POS)…"
+                value={o2oQuery}
+                onChange={(e) => setO2oQuery(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && void handleSearchO2oReturn()}
+                className="h-11 flex-1"
+              />
+              <Button
+                onClick={() => void handleSearchO2oReturn()}
+                disabled={searchingO2o || o2oQuery.trim().length < 2}
+                className="h-11 gap-1.5"
+              >
+                {searchingO2o ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
+                Tra cứu toàn shop
+              </Button>
+            </div>
+          ) : (
+            <div className="flex gap-2">
+              <Input
+                aria-label="Tìm hóa đơn"
+                placeholder="Tìm realtime mã đơn (DH...), tên khách hàng hoặc SĐT…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="h-11 flex-1"
+              />
+              <Button
+                variant="outline"
+                onClick={() => void fetchOrders()}
+                disabled={loadingOrders}
+                className="h-11 gap-1.5"
+              >
+                <RefreshCw className={`h-4 w-4 ${loadingOrders ? "animate-spin" : ""}`} />
+                Làm mới
+              </Button>
+            </div>
+          )}
 
           {loadingOrders ? (
             <div className="flex items-center justify-center gap-2 py-12 text-center text-muted-foreground">
@@ -510,11 +804,34 @@ export function Operations({
                     Tải hóa đơn (PDF A5)
                   </Button>
 
+                  {canEditSelectedPosOrder && (
+                    <Button
+                      variant="outline"
+                      onClick={openEditOrderModal}
+                      className="h-9 gap-2 text-xs text-primary hover:bg-accent-subtle"
+                    >
+                      <Pencil className="h-4 w-4" />
+                      Sửa thông tin / PTTT (Ca mở)
+                    </Button>
+                  )}
+
                   {selectedOrder.status !== "TRA_HANG" && (
                     <Button
                       variant="outline"
                       disabled={returning}
-                      onClick={() => setReturnConfirmId(selectedOrder.orderId || selectedOrder.id)}
+                      onClick={() => {
+                        setReturnRestock(true);
+                        setReturnReason("");
+                        const pm = selectedOrder.paymentMethodRaw || "";
+                        setReturnRefundMethod(
+                          pm.includes("VIETQR") ? "CHUYEN_KHOAN" : "TIEN_MAT",
+                        );
+                        setReturnModalOrder({
+                          id: String(selectedOrder.orderId || selectedOrder.id),
+                          channel: selectedOrder.channel,
+                          paymentMethod: pm,
+                        });
+                      }}
                       className="h-9 gap-2 text-xs text-destructive hover:bg-danger-subtle hover:text-destructive"
                     >
                       {returning ? (
@@ -522,10 +839,16 @@ export function Operations({
                       ) : (
                         <RotateCcw className="h-4 w-4" />
                       )}
-                      Nhận đổi trả hàng tại quầy (Hoàn kho)
+                      Nhận đổi trả tại quầy (Hạn 7 ngày)
                     </Button>
                   )}
                 </div>
+
+                {selectedOrder.orderNote && (
+                  <p className="rounded-md border border-border bg-surface-muted px-3 py-2 text-[11px] text-muted-foreground">
+                    <b>Ghi chú &amp; Lịch sử đơn:</b> {selectedOrder.orderNote}
+                  </p>
+                )}
 
                 <div className="space-y-2 rounded-lg border border-border bg-surface-muted p-3 text-xs">
                   <p className="font-semibold text-foreground">Sản phẩm trong hóa đơn:</p>
@@ -714,7 +1037,7 @@ export function Operations({
             </span>
           </div>
 
-          <div className="grid gap-3 border-y border-border py-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-3 border-y border-border py-4 sm:grid-cols-2 lg:grid-cols-3">
             <div className="rounded-lg border border-border bg-surface p-3">
               <p className="text-[11px] uppercase text-muted-foreground">1. Tiền mặt đầu ca</p>
               <p className="mt-1 font-mono text-base font-bold">
@@ -729,21 +1052,146 @@ export function Operations({
             </div>
             <div className="rounded-lg border border-border bg-surface p-3">
               <p className="text-[11px] uppercase text-muted-foreground">
-                3. Tiền mặt COD Shipper nộp ({shiftData?.codSettlementCount ?? 0} phiếu)
+                3. COD Shipper nộp ({shiftData?.codSettlementCount ?? 0} phiếu)
               </p>
               <p className="mt-1 font-mono text-base font-bold text-info">
                 {loadingShift ? "…" : vnd(shiftData?.codCashIn ?? 0)}
               </p>
             </div>
+            <div className="rounded-lg border border-border bg-surface p-3">
+              <p className="text-[11px] uppercase text-muted-foreground">4. Thu ngoài đơn (+)</p>
+              <p className="mt-1 font-mono text-base font-bold text-success">
+                {loadingShift ? "…" : `+${vnd(shiftData?.otherCashIn ?? 0)}`}
+              </p>
+            </div>
+            <div className="rounded-lg border border-border bg-surface p-3">
+              <p className="text-[11px] uppercase text-muted-foreground">5. Chi trả hàng &amp; Chi ngoài đơn (−)</p>
+              <p className="mt-1 font-mono text-base font-bold text-destructive">
+                {loadingShift
+                  ? "…"
+                  : `-${vnd((shiftData?.cashRefunds ?? 0) + (shiftData?.otherCashOut ?? 0))}`}
+              </p>
+              {(shiftData?.cashRefunds ?? 0) > 0 && (
+                <p className="mt-0.5 text-[10px] text-muted-foreground">
+                  Gồm hoàn trả hàng: {vnd(shiftData?.cashRefunds ?? 0)}
+                </p>
+              )}
+            </div>
             <div className="rounded-lg border border-accent bg-accent-subtle/40 p-3">
               <p className="text-[11px] font-bold uppercase text-foreground">
-                Tổng tiền mặt kỳ vọng trong két (1+2+3)
+                Tổng tiền mặt kỳ vọng két (1+2+3+4−5)
               </p>
               <p className="mt-1 font-mono text-lg font-bold text-accent-hover">
                 {loadingShift ? "…" : vnd(expectedCash)}
               </p>
             </div>
           </div>
+
+          {/* Khối Phiếu Thu / Chi két ngoài đơn trong ca */}
+          <div className="space-y-2 rounded-lg border border-border bg-surface-muted/60 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-bold text-foreground">
+                  Phiếu Thu / Chi tiền mặt két ca ({shiftData?.cashMovements?.length ?? 0} phiếu)
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  Ghi nhận tiếp tiền lẻ, rút nộp két tổng, chi vặt vận hành hoặc hoàn tiền mặt trả hàng (tách bạch Doanh thu).
+                </p>
+              </div>
+              {shiftStatus === "DANG_MO" && currentShiftId && (
+                <div className="flex gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-8 gap-1 text-xs text-success"
+                    onClick={() => {
+                      setSlipType("THU");
+                      setSlipCategory("BO_SUNG_TIEN_LE");
+                      setCashSlipOpen(true);
+                    }}
+                  >
+                    <ArrowUpCircle className="h-3.5 w-3.5" />
+                    + Phiếu Thu
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-8 gap-1 text-xs text-destructive"
+                    onClick={() => {
+                      setSlipType("CHI");
+                      setSlipCategory("CHI_VAN_HANH");
+                      setCashSlipOpen(true);
+                    }}
+                  >
+                    <ArrowDownCircle className="h-3.5 w-3.5" />
+                    − Phiếu Chi
+                  </Button>
+                </div>
+              )}
+            </div>
+
+            {shiftData?.cashMovements && shiftData.cashMovements.length > 0 && (
+              <div className="max-h-40 overflow-auto rounded-md border border-border bg-surface divide-y divide-border text-xs">
+                {shiftData.cashMovements.map((m) => (
+                  <div key={m.id} className="flex items-center justify-between gap-2 px-3 py-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            m.type === "THU"
+                              ? "bg-success-subtle text-success"
+                              : "bg-danger-subtle text-destructive"
+                          }`}
+                        >
+                          {m.type === "THU" ? "THU" : "CHI"}
+                        </span>
+                        <span className="font-semibold text-foreground">{vnLabel(m.category)}</span>
+                        {m.orderId && (
+                          <span className="font-mono text-[10px] text-accent-hover">#{m.orderId}</span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-muted-foreground truncate">{m.reason}</p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span
+                        className={`font-mono font-bold ${
+                          m.type === "THU" ? "text-success" : "text-destructive"
+                        }`}
+                      >
+                        {m.type === "THU" ? "+" : "-"}
+                        {vnd(Number(m.amount))}
+                      </span>
+                      {shiftStatus === "DANG_MO" && m.category !== "HOAN_TIEN_TRA_HANG" && (
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteCashSlip(m.id)}
+                          title="Xóa phiếu"
+                          className="rounded p-1 text-muted-foreground hover:bg-danger-subtle hover:text-destructive"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {shiftCountMeta.restored && (totalCounted > 0 || note.trim().length > 0) && (
+            <div className="flex items-center justify-between rounded-md border border-info/30 bg-info-subtle/50 px-3 py-1.5 text-[11px] text-info">
+              <span>Đã khôi phục số tờ mệnh giá &amp; ghi chú kết ca đang nhập dở.</span>
+              <button
+                type="button"
+                onClick={() => shiftCountMeta.clear()}
+                className="font-semibold underline"
+              >
+                Xóa số đếm
+              </button>
+            </div>
+          )}
 
           {(shiftData?.vietQrSales ?? 0) > 0 && (
             <p className="rounded-lg border border-border bg-surface-muted px-3 py-2 text-xs text-muted-foreground">
@@ -885,19 +1333,240 @@ export function Operations({
         </Dialog>
       )}
 
-      <ConfirmDialog
-        open={returnConfirmId !== null}
-        title={`Xác nhận nhận trả hàng đơn #${returnConfirmId ?? ""}?`}
-        description="Thao tác này sẽ ghi sổ hoàn tồn kho Single Pool trực tiếp vào cơ sở dữ liệu MySQL."
-        confirmLabel="Xác nhận hoàn kho"
-        cancelLabel="Hủy"
-        tone="danger"
-        loading={returning}
-        onConfirm={() => {
-          if (returnConfirmId !== null) void handleReturnOrder(returnConfirmId);
-        }}
-        onClose={() => setReturnConfirmId(null)}
-      />
+      {/* Modal Đổi / Trả hàng tại quầy (Hỗ trợ O2O, chọn Hoàn kho / Hàng lỗi KhoHangLoi, Lý do & Cách hoàn tiền) */}
+      {returnModalOrder && (
+        <Dialog open onOpenChange={(o) => !o && setReturnModalOrder(null)}>
+          <DialogContent className="max-w-md space-y-3">
+            <DialogTitle>Nhận đổi trả đơn #{returnModalOrder.id}</DialogTitle>
+            <DialogDescription>
+              Thời hạn đổi trả áp dụng trong vòng <b>7 ngày</b> kể từ khi đơn hoàn tất. Nếu hoàn bằng tiền mặt, hệ thống sẽ tự ghi bút toán Chi hoàn trả vào ca POS đang mở.
+            </DialogDescription>
+            <div className="space-y-2.5 text-xs">
+              <div>
+                <p className="mb-1 font-semibold">1. Tình trạng hàng hóa khi nhận lại:</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setReturnRestock(true)}
+                    className={`rounded-lg border p-2.5 text-left ${
+                      returnRestock ? "border-primary bg-accent-subtle/60 font-bold" : "border-border"
+                    }`}
+                  >
+                    Nguyên vẹn · Hoàn kho bán lại
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReturnRestock(false)}
+                    className={`rounded-lg border p-2.5 text-left ${
+                      !returnRestock ? "border-destructive bg-danger-subtle font-bold text-destructive" : "border-border"
+                    }`}
+                  >
+                    Hàng lỗi / rách · Chuyển KhoHangLoi
+                  </button>
+                </div>
+              </div>
+              <div>
+                <p className="mb-1 font-semibold">2. Hình thức hoàn tiền cho khách:</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setReturnRefundMethod("TIEN_MAT")}
+                    className={`rounded-lg border p-2 text-center ${
+                      returnRefundMethod === "TIEN_MAT" ? "border-primary bg-accent-subtle/60 font-bold" : "border-border"
+                    }`}
+                  >
+                    Hoàn tiền mặt từ két ca
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReturnRefundMethod("CHUYEN_KHOAN")}
+                    className={`rounded-lg border p-2 text-center ${
+                      returnRefundMethod === "CHUYEN_KHOAN" ? "border-primary bg-accent-subtle/60 font-bold" : "border-border"
+                    }`}
+                  >
+                    Chờ Admin hoàn chuyển khoản
+                  </button>
+                </div>
+              </div>
+              <label className="block space-y-1">
+                <span className="font-semibold">3. Lý do đổi/trả hàng:</span>
+                <Input
+                  value={returnReason}
+                  onChange={(e) => setReturnReason(e.target.value)}
+                  placeholder="VD: Khách đổi size M sang L / Sản phẩm bung chỉ…"
+                />
+              </label>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="outline" onClick={() => setReturnModalOrder(null)}>
+                Hủy
+              </Button>
+              <Button variant="destructive" disabled={returning} onClick={() => void handleReturnOrder()}>
+                {returning ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : null}
+                Xác nhận nhận trả hàng
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {/* Modal Sửa thông tin / PTTT đơn POS trong ca đang mở */}
+      {editOrderOpen && selectedOrder && (
+        <Dialog open onOpenChange={(o) => !o && setEditOrderOpen(false)}>
+          <DialogContent className="max-w-md">
+            <DialogTitle>Sửa hóa đơn POS #{selectedOrder.orderId || selectedOrder.id}</DialogTitle>
+            <DialogDescription>
+              Chỉ cho phép chỉnh sửa đơn trong <b>ca đang mở</b>. Nếu đổi giữa Tiền mặt ↔ VietQR, hệ thống tự động gửi cảnh báo tới Chủ shop để đối chiếu sao kê.
+            </DialogDescription>
+            <form onSubmit={handleSaveOrderEdit} className="space-y-3 text-xs">
+              <label className="block space-y-1">
+                <span className="font-semibold">Tên khách hàng</span>
+                <Input value={editRecipientName} onChange={(e) => setEditRecipientName(e.target.value)} />
+              </label>
+              <label className="block space-y-1">
+                <span className="font-semibold">Số điện thoại</span>
+                <Input value={editPhone} onChange={(e) => setEditPhone(e.target.value)} placeholder="09xxxxxxxx" />
+              </label>
+              {selectedOrder.paymentMethodRaw !== "DIEM_THUONG" && selectedOrder.method !== "POINTS" && (
+                <div className="space-y-1">
+                  <span className="font-semibold">Phương thức thanh toán</span>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditPaymentMethod("TIEN_MAT_TAI_QUAY")}
+                      className={`rounded-lg border p-2 text-center ${
+                        editPaymentMethod === "TIEN_MAT_TAI_QUAY"
+                          ? "border-primary bg-accent-subtle/60 font-bold"
+                          : "border-border"
+                      }`}
+                    >
+                      Tiền mặt tại quầy
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditPaymentMethod("VIETQR_TAI_QUAY")}
+                      className={`rounded-lg border p-2 text-center ${
+                        editPaymentMethod === "VIETQR_TAI_QUAY"
+                          ? "border-primary bg-accent-subtle/60 font-bold"
+                          : "border-border"
+                      }`}
+                    >
+                      VietQR tại quầy
+                    </button>
+                  </div>
+                </div>
+              )}
+              {editPaymentMethod === "VIETQR_TAI_QUAY" && (
+                <label className="block space-y-1">
+                  <span className="font-semibold">Mã giao dịch sao kê (nếu có)</span>
+                  <Input
+                    value={editTransactionRef}
+                    onChange={(e) => setEditTransactionRef(e.target.value)}
+                    placeholder="VD: FT260401..."
+                  />
+                </label>
+              )}
+              <label className="block space-y-1">
+                <span className="font-semibold">
+                  Lý do chỉnh sửa <span className="text-destructive">*</span>
+                </span>
+                <Input
+                  required
+                  value={editReason}
+                  onChange={(e) => setEditReason(e.target.value)}
+                  placeholder="VD: Bấm nhầm Tiền mặt thành VietQR khi thu tiền…"
+                />
+              </label>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" onClick={() => setEditOrderOpen(false)}>
+                  Hủy
+                </Button>
+                <Button type="submit" disabled={savingOrderEdit}>
+                  {savingOrderEdit ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : null}
+                  Lưu chỉnh sửa
+                </Button>
+              </div>
+            </form>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {/* Modal Lập Phiếu Thu / Chi két tiền mặt trong ca */}
+      {cashSlipOpen && (
+        <Dialog open onOpenChange={(o) => !o && setCashSlipOpen(false)}>
+          <DialogContent className="max-w-md">
+            <DialogTitle>
+              Lập {slipType === "THU" ? "Phiếu Thu tiền mặt vào két" : "Phiếu Chi tiền mặt từ két"}
+            </DialogTitle>
+            <DialogDescription>
+              Lưu ý: Tiền COD Shipper nộp phải xác nhận ở tab <b>Nhận COD Shipper</b>, không nhập tay ở đây.
+            </DialogDescription>
+            <form onSubmit={handleCreateCashSlip} className="space-y-3 text-xs">
+              <label className="block space-y-1">
+                <span className="font-semibold">Hạng mục</span>
+                <select
+                  value={slipCategory}
+                  onChange={(e) => setSlipCategory(e.target.value)}
+                  className="h-10 w-full rounded-md border border-border bg-surface px-3 text-xs outline-none focus:border-primary"
+                >
+                  {slipType === "THU" ? (
+                    <>
+                      <option value="BO_SUNG_TIEN_LE">Tiếp tiền lẻ đầu/giữa ca</option>
+                      <option value="KHAC">Thu ngoài đơn khác</option>
+                    </>
+                  ) : (
+                    <>
+                      <option value="NOP_KET_TONG">Rút bớt tiền nộp két tổng / Chủ shop</option>
+                      <option value="CHI_VAN_HANH">Chi vặt vận hành (túi, băng keo, sửa đồ...)</option>
+                      <option value="KHAC">Chi ngoài đơn khác</option>
+                    </>
+                  )}
+                </select>
+              </label>
+              <label className="block space-y-1">
+                <span className="font-semibold">
+                  Số tiền (VNĐ) <span className="text-destructive">*</span>
+                </span>
+                <Input
+                  type="number"
+                  min={1000}
+                  step={1000}
+                  required
+                  value={slipAmount}
+                  onChange={(e) => setSlipAmount(e.target.value)}
+                  placeholder="VD: 50000"
+                />
+                {slipType === "CHI" && Number(slipAmount) > 500000 && (
+                  <p className="text-[11px] font-semibold text-warning">
+                    Cảnh báo: Khoản chi vượt 500.000đ — Chủ shop sẽ kiểm tra kỹ khi duyệt kết ca.
+                  </p>
+                )}
+              </label>
+              <label className="block space-y-1">
+                <span className="font-semibold">
+                  Lý do chi tiết <span className="text-destructive">*</span>
+                </span>
+                <Input
+                  required
+                  value={slipReason}
+                  onChange={(e) => setSlipReason(e.target.value)}
+                  placeholder="VD: Mua 2 cuộn băng keo đóng hàng / Nộp 5tr về két tổng…"
+                />
+              </label>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" onClick={() => setCashSlipOpen(false)}>
+                  Hủy
+                </Button>
+                <Button type="submit" disabled={savingSlip}>
+                  {savingSlip ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : null}
+                  <Plus className="mr-1 h-3.5 w-3.5" />
+                  Lưu phiếu {slipType === "THU" ? "Thu" : "Chi"}
+                </Button>
+              </div>
+            </form>
+          </DialogContent>
+        </Dialog>
+      )}
     </div>
   );
 }

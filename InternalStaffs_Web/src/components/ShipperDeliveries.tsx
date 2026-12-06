@@ -22,6 +22,7 @@ import {
   QrCode,
   RotateCcw,
   ScanLine,
+  Search,
   Undo2,
   Upload,
   X,
@@ -35,6 +36,8 @@ import { CameraBarcodeScanner, extractOrderCode } from "@/components/barcode-sca
 import { useRequireAuth, type StaffUser } from "@/lib/auth";
 import { vnd } from "@/lib/pos";
 import { useResource } from "@/hooks/use-resource";
+import { usePersistedState } from "@/hooks/use-persisted-state";
+import { matchesAny } from "@/lib/search";
 import { api, catalogImage } from "@/lib/api";
 import { pushToast } from "@/lib/feedback";
 import { vnLabel } from "@/lib/vietnamese-labels";
@@ -122,8 +125,8 @@ export function ShipperDeliveries() {
     authorized ? "/staff/orders?size=100" : null,
   );
   const [route, setRoute] = useState<Stop[]>([]);
-  const [view, setView] = useState<View>("route");
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const [view, setView] = usePersistedState<View>("shipper:view", "route", { userId: user?.code });
+  const [activeId, setActiveId] = usePersistedState<string | null>("shipper:activeId", null, { userId: user?.code });
   const [deepLinkOrder, setDeepLinkOrder] = useState<string | null>(null);
 
   useEffect(() => {
@@ -191,7 +194,7 @@ export function ShipperDeliveries() {
             subtitle="Nhận thông báo kiện mới từ kho và cập nhật POD toàn màn hình"
           />
         </div>
-        {view === "route" && (
+        {(view === "route" || (view === "stop" && !active)) && (
           <RouteView
             route={route}
             sum={sum}
@@ -253,12 +256,14 @@ function RouteView({
   onOpen: (id: string) => void;
   onSettle: () => void;
 }) {
-  const [filter, setFilter] = useState<RouteFilter>("active");
+  const [filter, setFilter] = usePersistedState<RouteFilter>("shipper:filter", "active", { userId: user.code });
+  const [routeSearch, setRouteSearch] = useState("");
 
   const filtered = route.filter((s) => {
-    if (filter === "active") return s.status === "DANG_GIAO_HANG" || s.status === "HEN_LAI";
-    if (filter === "done") return s.status === "HOAN_TAT";
-    if (filter === "returned") return s.status === "HOAN_TRA";
+    if (filter === "active" && !(s.status === "DANG_GIAO_HANG" || s.status === "HEN_LAI")) return false;
+    if (filter === "done" && s.status !== "HOAN_TAT") return false;
+    if (filter === "returned" && s.status !== "HOAN_TRA") return false;
+    if (routeSearch.trim() && !matchesAny(routeSearch, s.maDon, s.khach, s.sdt, s.diaChi)) return false;
     return true;
   });
 
@@ -325,6 +330,29 @@ function RouteView({
             {label}
           </button>
         ))}
+      </div>
+
+      {/* Tìm nhanh realtime theo mã đơn, tên khách, SĐT hoặc địa chỉ */}
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+        <input
+          type="search"
+          value={routeSearch}
+          onChange={(e) => setRouteSearch(e.target.value)}
+          placeholder="Tìm mã đơn, tên khách, SĐT hoặc địa chỉ giao..."
+          aria-label="Tìm nhanh đơn giao hàng"
+          className="h-11 w-full rounded-xl border border-border bg-surface pl-9 pr-9 text-sm outline-none focus:border-primary"
+        />
+        {routeSearch && (
+          <button
+            type="button"
+            aria-label="Xóa từ khóa tìm kiếm"
+            onClick={() => setRouteSearch("")}
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        )}
       </div>
 
       {filtered.length === 0 ? (
@@ -658,15 +686,32 @@ function StopView({
   onRefresh: () => void;
 }) {
   const isFinished = stop.status === "HOAN_TAT" || stop.status === "HOAN_TRA";
-  const [mode, setMode] = useState<"choose" | "ok" | "fail">("choose");
-  const [collectedMethod, setCollectedMethod] = useState<"TIEN_MAT" | "VIETQR_SHOP_TAI_CUA">("TIEN_MAT");
-  const [transferRef, setTransferRef] = useState("");
-  const [cash, setCash] = useState(false);
+  const [stopDraft, setStopDraft, { clear: clearStopDraft }] = usePersistedState<{
+    mode: "choose" | "ok" | "fail";
+    collectedMethod: "TIEN_MAT" | "VIETQR_SHOP_TAI_CUA";
+    transferRef: string;
+    cash: boolean;
+    reason: FailReason | null;
+  }>(
+    `shipper:stop:${stop.maDon}`,
+    { mode: "choose", collectedMethod: "TIEN_MAT", transferRef: "", cash: false, reason: null },
+    { enabled: !isFinished },
+  );
+  const mode = stopDraft.mode;
+  const collectedMethod = stopDraft.collectedMethod;
+  const transferRef = stopDraft.transferRef;
+  const cash = stopDraft.cash;
+  const reason = stopDraft.reason;
+  const setMode = (next: "choose" | "ok" | "fail") => setStopDraft((p) => ({ ...p, mode: next }));
+  const setCollectedMethod = (next: "TIEN_MAT" | "VIETQR_SHOP_TAI_CUA") =>
+    setStopDraft((p) => ({ ...p, collectedMethod: next }));
+  const setTransferRef = (next: string) => setStopDraft((p) => ({ ...p, transferRef: next }));
+  const setCash = (next: boolean) => setStopDraft((p) => ({ ...p, cash: next }));
+  const setReason = (next: FailReason | null) => setStopDraft((p) => ({ ...p, reason: next }));
   const [photoPreview, setPhotoPreview] = useState<string | undefined>(stop.podPhoto);
   const [photoBlob, setPhotoBlob] = useState<Blob | null>(null);
   const [zoomPod, setZoomPod] = useState(false);
   const [confirmDeliverOpen, setConfirmDeliverOpen] = useState(false);
-  const [reason, setReason] = useState<FailReason | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   // Báo bấm nhầm Hoàn tất
@@ -759,6 +804,7 @@ function StopView({
         );
       }
       setConfirmDeliverOpen(false);
+      clearStopDraft();
       pushToast({
         tone: "success",
         title: `Đã hoàn tất giao đơn #${stop.maDon}`,
@@ -790,6 +836,7 @@ function StopView({
         note: FAIL_REASONS[reason],
       });
       pushToast({ tone: "info", title: `Đã cập nhật trạng thái đơn #${stop.maDon}` });
+      clearStopDraft();
       onSave(failDelivery(stop, reason));
     } catch (e: unknown) {
       pushToast({
@@ -1303,9 +1350,17 @@ function SettleView({
   onBack: () => void;
 }) {
   const { data, loading, reload } = useResource<SettlementSummaryDto>("/staff/shipper/settlement");
-  const [method, setMethod] = useState<"TIEN_MAT" | "CHUYEN_KHOAN">("TIEN_MAT");
-  const [transferRef, setTransferRef] = useState("");
-  const [note, setNote] = useState("");
+  const [settleDraft, setSettleDraft, { clear: clearSettleDraft }] = usePersistedState<{
+    method: "TIEN_MAT" | "CHUYEN_KHOAN";
+    transferRef: string;
+    note: string;
+  }>("shipper:settle", { method: "TIEN_MAT", transferRef: "", note: "" });
+  const method = settleDraft.method;
+  const transferRef = settleDraft.transferRef;
+  const note = settleDraft.note;
+  const setMethod = (next: "TIEN_MAT" | "CHUYEN_KHOAN") => setSettleDraft((p) => ({ ...p, method: next }));
+  const setTransferRef = (next: string) => setSettleDraft((p) => ({ ...p, transferRef: next }));
+  const setNote = (next: string) => setSettleDraft((p) => ({ ...p, note: next }));
   const [submitting, setSubmitting] = useState(false);
   const [downloadingQr, setDownloadingQr] = useState(false);
   const [copiedField, setCopiedField] = useState<string | null>(null);
@@ -1374,8 +1429,7 @@ function SettleView({
             ? "Hãy đưa tiền mặt trực tiếp cho Thu ngân kiểm đếm vào két POS."
             : "Thu ngân hoặc Chủ shop sẽ đối chiếu khoản chuyển khoản và bấm xác nhận.",
       });
-      setTransferRef("");
-      setNote("");
+      clearSettleDraft();
       reload();
       onSettled();
     } catch (e: unknown) {

@@ -227,11 +227,21 @@ interface QuoteResponse {
   voucherWarning?: string | null;
 }
 
+function normalizeVn(s: string): string {
+  return s
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "d")
+    .toLowerCase()
+    .trim();
+}
+
 export default function CartScreen() {
   const { user } = useSession();
   const state = useResource<Row[]>(user ? "/cart" : null);
   const ordersState = useResource<Row[]>(user ? "/orders" : null);
-  const promotionsState = useResource<Row[]>("/promotions");
+  const promotionsState = useResource<Row[]>("/promotions?channel=ONLINE");
   const userOrders = ordersState.data || [];
   const availablePromos = promotionsState.data || [];
   const params = useLocalSearchParams<{ voucher?: string }>();
@@ -1039,6 +1049,18 @@ export default function CartScreen() {
                   showToast("Đã hủy chọn voucher", "info", 1800);
                   return;
                 }
+                const matchedPromo = availablePromos.find(
+                  (p: any) => String(p.code || "").toUpperCase() === trimmed,
+                );
+                if (matchedPromo && matchedPromo.used === true) {
+                  const usedRef = matchedPromo.usedOrderId ? ` trong đơn #${matchedPromo.usedOrderId}` : "";
+                  showToast(
+                    String(matchedPromo.ineligibleReason || `Mã ${trimmed} đã được sử dụng${usedRef}`),
+                    "warning",
+                    2500,
+                  );
+                  return;
+                }
                 const usage = isVoucherInUseOrUsed(trimmed, userOrders);
                 if (usage.inUse) {
                   const msg = usage.isCompleted
@@ -1056,20 +1078,47 @@ export default function CartScreen() {
             />
           </View>
 
+          {(() => {
+            const needle = normalizeVn(voucherDraft);
+            const filteredPromos = needle
+              ? availablePromos.filter((p: any) =>
+                  normalizeVn(`${String(p.code || "")} ${String(p.name || "")}`).includes(needle),
+                )
+              : availablePromos;
+            return (
+              <>
           <Text style={{ fontSize: 13, fontFamily: "JakartaSemiBold", color: Colors.primary }}>
-            Mã khuyến mãi đang hiệu lực ({availablePromos.length})
+            Mã khuyến mãi đang hiệu lực ({filteredPromos.length})
           </Text>
 
-          {availablePromos.length === 0 ? (
+          {filteredPromos.length === 0 ? (
             <Text style={{ fontSize: 12, fontFamily: "Jakarta", color: Colors.textMuted }}>
-              Hiện chưa có mã voucher khả dụng. Combo phối đồ AI VTON (-5%) vẫn tự động áp dụng khi chọn đủ cặp món đã thử!
+              {needle
+                ? `Không tìm thấy mã ưu đãi khớp "${voucherDraft.trim()}". Bạn vẫn có thể bấm Áp dụng nếu có mã riêng.`
+                : "Hiện chưa có mã voucher khả dụng. Combo phối đồ AI VTON (-5%) vẫn tự động áp dụng khi chọn đủ cặp món đã thử!"}
             </Text>
           ) : (
-            availablePromos.map((p: any) => {
+            filteredPromos.map((p: any) => {
               const code = String(p.code || "");
               const isSelected = voucherApplied && voucherCode.toUpperCase() === code.toUpperCase();
               const usage = isVoucherInUseOrUsed(code, userOrders);
-              const isBlocked = usage.inUse;
+              const beUsed = p.used === true;
+              const beUsedOrderId = p.usedOrderId ? String(p.usedOrderId) : usage.orderId;
+              const minTotal = Number(p.minimumTotal || 0);
+              const belowMin = minTotal > 0 && subtotal < minTotal;
+              const beIneligible = p.eligible === false && !beUsed;
+              const isUsedBlocked = beUsed || usage.inUse;
+              const isBlocked = isUsedBlocked || beIneligible || belowMin;
+              const blockReason = isUsedBlocked
+                ? String(
+                    p.ineligibleReason ||
+                      (usage.isCompleted
+                        ? `Mã ${code} đã dùng trong đơn #${beUsedOrderId || ""}`
+                        : `Mã ${code} đang áp dụng trong đơn #${beUsedOrderId || ""}`),
+                  )
+                : beIneligible
+                ? String(p.ineligibleReason || "Chưa đủ điều kiện áp dụng mã này")
+                : `Cần đơn từ ${formatVND(minTotal)}`;
               const tag =
                 p.type === "MIEN_PHI_VAN_CHUYEN"
                   ? "Freeship"
@@ -1077,8 +1126,8 @@ export default function CartScreen() {
                   ? `-${Number(p.value || 0)}%`
                   : `-${formatVND(Number(p.value || 0))}`;
               const minLabel =
-                Number(p.minimumTotal || 0) > 0
-                  ? ` · Đơn từ ${formatVND(Number(p.minimumTotal))}`
+                minTotal > 0
+                  ? ` · Đơn từ ${formatVND(minTotal)}`
                   : "";
 
               return (
@@ -1086,13 +1135,7 @@ export default function CartScreen() {
                   key={code}
                   onPress={() => {
                     if (isBlocked) {
-                      showToast(
-                        usage.isCompleted
-                          ? `Mã ${code} đã dùng trong đơn #${usage.orderId}`
-                          : `Mã ${code} đang áp dụng trong đơn #${usage.orderId}`,
-                        "warning",
-                        2200,
-                      );
+                      showToast(blockReason, "warning", 2400);
                       return;
                     }
                     if (isSelected) {
@@ -1128,17 +1171,26 @@ export default function CartScreen() {
                       {String(p.name || code)}
                       {minLabel}
                     </Text>
+                    {isBlocked && !isUsedBlocked && (
+                      <Text style={{ fontSize: 10.5, color: Colors.champagneDeep, fontFamily: "Jakarta", marginTop: 2 }}>
+                        {blockReason}
+                      </Text>
+                    )}
                   </View>
 
-                  {isBlocked ? (
+                  {isUsedBlocked ? (
                     <View style={{ alignItems: "flex-end", gap: 2 }}>
                       <Text style={[st.useVoucherBtnText, { color: Colors.textMuted }]}>
-                        {usage.isCompleted ? "Đã dùng" : "Đang xử lý"}
+                        {usage.isCompleted || beUsed ? "Đã dùng" : "Đang xử lý"}
                       </Text>
-                      <Text style={{ fontSize: 10, color: Colors.textMuted, fontFamily: "Jakarta" }}>
-                        Đơn #{usage.orderId}
-                      </Text>
+                      {!!beUsedOrderId && (
+                        <Text style={{ fontSize: 10, color: Colors.textMuted, fontFamily: "Jakarta" }}>
+                          Đơn #{beUsedOrderId}
+                        </Text>
+                      )}
                     </View>
+                  ) : isBlocked ? (
+                    <Text style={[st.useVoucherBtnText, { color: Colors.textMuted }]}>Chưa đủ ĐK</Text>
                   ) : isSelected ? (
                     <View style={{ alignItems: "flex-end", gap: 2 }}>
                       <Text style={[st.useVoucherBtnText, { color: Colors.champagneDeep }]}>
@@ -1155,6 +1207,9 @@ export default function CartScreen() {
               );
             })
           )}
+              </>
+            );
+          })()}
         </View>
       </Sheet>
 

@@ -65,7 +65,7 @@ export interface DonHang {
   ngayDat: number;
   lines: OrderLineItem[];
   maKhuyenMai?: string;
-  phuongThuc: "COD" | "VIETQR";
+  phuongThuc: "COD" | "VIETQR" | "DIEM_THUONG";
   trangThai: TrangThaiDonHang;
   tongTien: number;
 }

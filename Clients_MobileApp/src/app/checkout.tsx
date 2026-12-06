@@ -52,6 +52,8 @@ export default function CheckoutScreen() {
     vietQrAllowed?: boolean;
     discount: number;
     shippingFee: number;
+    shippingZone?: string | null;
+    shippingZoneLabel?: string | null;
     shippingFreeReason?: string | null;
     total: number;
     discountDetails?: Array<{ code: string; label: string; kind: string; amount: number }>;
@@ -78,14 +80,15 @@ export default function CheckoutScreen() {
   const isFirstMountRef = useRef(true);
   const prevListRef = useRef<Row[]>([]);
 
+  const userId = user?.userId;
   const refreshMe = useCallback(() => {
-    if (!user) return;
+    if (!userId) return;
     void api<User>("/me", "GET")
       .then((fresh) => {
         if (fresh?.userId) setUser(fresh);
       })
       .catch(() => {});
-  }, [user, setUser]);
+  }, [userId, setUser]);
 
   // Refresh /me ngay khi mở Checkout để số dư điểm thưởng luôn chính xác
   useEffect(() => {
@@ -203,6 +206,7 @@ export default function CheckoutScreen() {
   );
 
   const voucherCode = params.voucher;
+  const selectedProvince = selectedAddress?.province ? String(selectedAddress.province) : "";
   const quoteKey = useMemo(
     () =>
       JSON.stringify({
@@ -210,8 +214,10 @@ export default function CheckoutScreen() {
         voucher: voucherCode || "",
         useLoyaltyPoints,
         requestedPoints,
+        addressId: selectedAddressId || "",
+        province: selectedProvince,
       }),
-    [cartItems, voucherCode, useLoyaltyPoints, requestedPoints]
+    [cartItems, voucherCode, useLoyaltyPoints, requestedPoints, selectedAddressId, selectedProvince]
   );
 
   useEffect(() => {
@@ -223,6 +229,8 @@ export default function CheckoutScreen() {
     api<NonNullable<typeof quote>>("/promotions/quote", "POST", {
       items: cartItems.map((r) => ({ variantId: String(r.variantId), quantity: Number(r.quantity || 1) })),
       ...(voucherCode ? { voucher: voucherCode } : {}),
+      ...(selectedAddressId ? { addressId: selectedAddressId } : {}),
+      ...(selectedProvince ? { province: selectedProvince } : {}),
       useLoyaltyPoints,
       ...(useLoyaltyPoints && requestedPoints > 0 ? { redeemPoints: requestedPoints } : {}),
     })
@@ -233,7 +241,7 @@ export default function CheckoutScreen() {
     return () => {
       cancelled = true;
     };
-  }, [quoteKey, cartItems.length, voucherCode, useLoyaltyPoints, requestedPoints]);
+  }, [quoteKey, cartItems.length, voucherCode, useLoyaltyPoints, requestedPoints, selectedAddressId, selectedProvince]);
 
   const localSubtotal = cartItems.reduce(
     (sum, r) => sum + Number(r.unitPrice || 0) * Number(r.quantity || 1),
@@ -270,6 +278,7 @@ export default function CheckoutScreen() {
     ? Number(quote.total ?? Math.max(0, subtotal - discount + shippingFee))
     : Math.max(0, subtotal - discount + shippingFee);
   const isZeroTotal = cartItems.length > 0 && total <= 0;
+  const isZeroByPoints = isZeroTotal && appliedPoints > 0;
   const vietQrBlocked =
     !isZeroTotal && (quote?.vietQrAllowed === false || (total > 0 && total < 10000));
   const discountDetails = quote?.discountDetails || [];
@@ -320,8 +329,11 @@ export default function CheckoutScreen() {
         {
           items,
           addressId: selectedAddressId,
-          paymentMethod: isZeroTotal
+          ...(selectedProvince ? { province: selectedProvince } : {}),
+          paymentMethod: isZeroByPoints
             ? "DIEM_THUONG"
+            : isZeroTotal
+            ? "COD_TIEN_MAT_KHI_NHAN"
             : paymentMethod === "VIETQR"
             ? "VIETQR_CHUYEN_KHOAN_ONLINE"
             : "COD_TIEN_MAT_KHI_NHAN",
@@ -686,7 +698,9 @@ export default function CheckoutScreen() {
                   </Text>
                   <Text style={st.paySub}>
                     {maxRedeemablePoints >= 10
-                      ? `Đổi tối đa ${maxRedeemablePoints} điểm = ${formatVND(maxRedeemablePoints * 100)} (bội số 10 điểm)`
+                      ? availablePoints > 500
+                        ? `Trừ trực tiếp vào tiền hàng · Tối đa ${maxRedeemablePoints} điểm = ${formatVND(maxRedeemablePoints * 100)}/đơn (bội số 10)`
+                        : `Trừ trực tiếp vào tiền hàng · Đổi tối đa ${maxRedeemablePoints} điểm = ${formatVND(maxRedeemablePoints * 100)} (bội số 10)`
                       : "Cần tối thiểu 10 điểm (1.000đ) và tiền hàng sau voucher ≥ 1.000đ"}
                   </Text>
                 </View>
@@ -767,9 +781,15 @@ export default function CheckoutScreen() {
             <View style={[st.payCard, st.payCardActive]}>
               <Ionicons name="sparkles" size={22} color={Colors.statusSuccess} />
               <View style={{ flex: 1 }}>
-                <Text style={st.payTitle}>Thanh toán bằng điểm thưởng (0đ)</Text>
+                <Text style={st.payTitle}>
+                  {isZeroByPoints
+                    ? "Đã trừ hết bằng điểm thưởng (0đ)"
+                    : "Ưu đãi đã giảm 100% đơn hàng (0đ)"}
+                </Text>
                 <Text style={st.paySub}>
-                  Điểm thưởng &amp; ưu đãi đã phủ 100% giá trị đơn hàng — chốt đơn trực tiếp không cần QR hay COD.
+                  {isZeroByPoints
+                    ? "Điểm thưởng & ưu đãi đã trừ giá trị đơn về 0đ — chốt đơn trực tiếp không cần thanh toán thêm."
+                    : "Mã ưu đãi đã trừ 100% giá trị đơn hàng về 0đ — chốt đơn trực tiếp không cần thanh toán thêm."}
                 </Text>
               </View>
             </View>
@@ -871,7 +891,16 @@ export default function CheckoutScreen() {
             </View>
           )}
           <View style={st.breakdownRow}>
-            <Text style={st.breakdownLabel}>Phí vận chuyển giao tận nơi</Text>
+            <View style={{ flex: 1, paddingRight: 8 }}>
+              <Text style={st.breakdownLabel}>
+                Phí vận chuyển{quote?.shippingZoneLabel ? ` · ${quote.shippingZoneLabel}` : " giao tận nơi"}
+              </Text>
+              {!!quote?.shippingFreeReason && shippingFee === 0 && subtotal > 0 && (
+                <Text style={{ fontSize: 11, fontFamily: "Jakarta", color: Colors.statusSuccess, marginTop: 2 }}>
+                  {quote.shippingFreeReason}
+                </Text>
+              )}
+            </View>
             <Text style={[st.breakdownVal, shippingFee === 0 && subtotal > 0 && { color: Colors.statusSuccess }]}>
               {shippingFee === 0 ? "Miễn phí" : formatVND(shippingFee)}
             </Text>
@@ -892,7 +921,7 @@ export default function CheckoutScreen() {
               : hasStockIssue
               ? "TỒN KHO KHÔNG ĐỦ — QUAY LẠI TÚI ĐỒ"
               : isZeroTotal
-              ? "XÁC NHẬN ĐẶT HÀNG BẰNG ĐIỂM (0đ)"
+              ? "XÁC NHẬN ĐẶT HÀNG (0đ)"
               : paymentMethod === "COD"
               ? "XÁC NHẬN ĐẶT HÀNG (COD)"
               : "QUÉT MÃ VIETQR THANH TOÁN"

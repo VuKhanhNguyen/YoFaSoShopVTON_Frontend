@@ -258,7 +258,7 @@ export async function exportReceiptPdf(order: Order): Promise<string> {
 
   ctx.fillStyle = "#475569";
   ctx.font = `400 18px ${FONT_SANS}`;
-  ctx.fillText("48 Cao Thắng, Q. Hải Châu, TP. Đà Nẵng · Hotline: 0905.123.456", W / 2, y);
+  ctx.fillText("162 Lê Duẩn, Hải Châu, Đà Nẵng · Hotline: 0905.123.456", W / 2, y);
   y += 36;
 
   // Title pill
@@ -462,7 +462,7 @@ export async function exportPickListPdf(orders: WhOrder[], groups: PickGroup[]):
   y += 50;
   ctx.fillStyle = "#64748b";
   ctx.font = `500 20px ${FONT_SANS}`;
-  ctx.fillText("48 Cao Thắng, Q. Hải Châu, TP. Đà Nẵng · Phân hệ Kho hàng", W / 2, y);
+  ctx.fillText("162 Lê Duẩn, Hải Châu, Đà Nẵng · Phân hệ Kho hàng", W / 2, y);
   y += 42;
   drawRule(ctx, padX, W - padX, y, false, "#0f172a");
   y += 32;
@@ -641,7 +641,7 @@ export async function exportWaybillPdf(order: WhOrder): Promise<string> {
   y += 24;
   ctx.fillStyle = "#0f172a";
   ctx.font = `600 18px ${FONT_SANS}`;
-  ctx.fillText("YoFaSo Shop · 02 Thanh Sơn, Hải Châu, Đà Nẵng", innerL, y);
+  ctx.fillText("YoFaSo Shop · 162 Lê Duẩn, Hải Châu, Đà Nẵng", innerL, y);
   y += 36;
   drawRule(ctx, innerL, innerR, y, true, "#cbd5e1");
   y += 20;
@@ -754,7 +754,7 @@ export async function exportStockSlipPdf(
   y += 32;
   ctx.fillStyle = "#64748b";
   ctx.font = `400 19px ${FONT_SANS}`;
-  ctx.fillText("48 Cao Thắng, Q. Hải Châu, TP. Đà Nẵng · Hotline: 0905.123.456", W / 2, y);
+  ctx.fillText("162 Lê Duẩn, Hải Châu, Đà Nẵng · Hotline: 0905.123.456", W / 2, y);
   y += 42;
   drawRule(ctx, padX, W - padX, y, false, "#0f172a");
   y += 44;

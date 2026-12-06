@@ -32,6 +32,8 @@ import {
 import { vnd } from "@/lib/pos";
 import { api } from "@/lib/api";
 import { exportWaybillPdf } from "@/lib/receipt-pdf";
+import { usePersistedState } from "@/hooks/use-persisted-state";
+import { useAuth } from "@/lib/auth";
 
 /** UC_WH_02 — Trạm đóng gói: đối soát barcode 100% (hỗ trợ Camera + đếm nhanh số lượng lớn) & in tem vận đơn A6 chuẩn Code 128. */
 export function PackingStation({
@@ -41,14 +43,23 @@ export function PackingStation({
   orders: WhOrder[];
   onRefresh?: () => void;
 }) {
+  const { user } = useAuth();
   const packable = orders.filter(
     (o) =>
       (o.status === "CHO_XAC_NHAN" || o.status === "DANG_DONG_GOI") &&
       (o.payment !== "VIETQR" || o.paymentStatus === "DA_THANH_TOAN"),
   );
-  const [orderId, setOrderId] = useState("");
+  const [orderId, setOrderId, { clear: clearOrderId }] = usePersistedState<string>(
+    "wh:pack-orderId",
+    "",
+    { userId: user?.code },
+  );
   const [order, setOrder] = useState<WhOrder | null>(null);
-  const [scanned, setScanned] = useState<Record<string, number>>({});
+  const [scanned, setScanned, { clear: clearScanned }] = usePersistedState<Record<string, number>>(
+    "wh:pack-scanned",
+    {},
+    { userId: user?.code },
+  );
   const [error, setError] = useState("");
   const [flash, setFlash] = useState(false);
   const [showWaybill, setShowWaybill] = useState(false);
@@ -58,6 +69,13 @@ export function PackingStation({
   const [camStep2, setCamStep2] = useState(false);
   const scanRef = useRef<HTMLInputElement>(null);
   const [code, setCode] = useState("");
+
+  useEffect(() => {
+    if (!order && orderId && packable.length > 0) {
+      const restoredOrder = packable.find((o) => o.id === orderId);
+      if (restoredOrder) setOrder(restoredOrder);
+    }
+  }, [order, orderId, packable]);
 
   useEffect(() => {
     if (order) scanRef.current?.focus();
@@ -154,6 +172,8 @@ export function PackingStation({
       try {
         await api(`/staff/orders/${order.id}/pack`, "POST");
         pushToast({ tone: "success", title: `Đã đóng gói đơn #${order.id} thành công!` });
+        clearOrderId();
+        clearScanned();
         onRefresh?.();
       } catch (e: unknown) {
         const msg = e instanceof Error ? e.message : "Không thể xác nhận đóng gói.";
@@ -503,7 +523,7 @@ function Waybill({ order }: { order: WhOrder }) {
       <div className="grid grid-cols-[1fr_auto] items-center gap-2 border-b border-slate-200 py-2.5 text-[11px] leading-relaxed">
         <div>
           <p>
-            <b>Người gửi:</b> YoFaSo Shop — 02 Thanh Sơn, Hải Châu, Đà Nẵng
+            <b>Người gửi:</b> YoFaSo Shop — 162 Lê Duẩn, Hải Châu, Đà Nẵng
           </p>
           <p className="mt-1">
             <b>Người nhận:</b> {order.receiver} — {order.phone}

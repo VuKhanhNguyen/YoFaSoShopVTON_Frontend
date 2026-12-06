@@ -643,7 +643,7 @@ export const Account = memo(function Account() {
                   {
                     icon: "refresh-circle-outline" as const,
                     title: "Chính sách đổi trả & Bảo hành O2O",
-                    sub: "Đổi hàng miễn phí toàn quốc trong vòng 30 ngày",
+                    sub: "Đổi trả linh hoạt tại Showroom & Online trong vòng 7 ngày",
                     action: () => router.push({ pathname: "/support", params: { section: "policy" } }),
                   },
                   {

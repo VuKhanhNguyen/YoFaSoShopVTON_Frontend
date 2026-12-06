@@ -28,6 +28,7 @@ import {
   mapApiProduct,
   type UnifiedProduct,
 } from "./ProductCard";
+import { PriceRangeSlider } from "./PriceRangeSlider";
 
 const GENDER_FILTER_TABS = [
   { id: "all", label: "Tất cả đồ" },
@@ -60,6 +61,17 @@ export const Catalog = memo(function Catalog({
   // Search & Filters state
   const [q, setQ] = useState(initialSearch || routeParams.q || "");
   const [search, setSearch] = useState(initialSearch || routeParams.q || "");
+
+  // Debounce realtime search (300ms) while typing
+  useEffect(() => {
+    const trimmed = q.trim();
+    if (trimmed === search) return;
+    const timer = setTimeout(() => {
+      setPage(0);
+      setSearch(trimmed);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [q, search]);
   const [selectedCategory, setSelectedCategory] = useState<string>(
     initialCategory || routeParams.category || "all"
   );
@@ -81,6 +93,31 @@ export const Catalog = memo(function Catalog({
       : "newest"
   );
   const [filterSheetVisible, setFilterSheetVisible] = useState(false);
+  const [priceBoundMax, setPriceBoundMax] = useState<number>(2_000_000);
+  const [appliedPriceRange, setAppliedPriceRange] = useState<[number, number] | null>(null);
+  const [draftPriceRange, setDraftPriceRange] = useState<[number, number]>([0, 2_000_000]);
+  const [isSlidingPrice, setIsSlidingPrice] = useState(false);
+
+  // Fetch dynamic max price bound from backend catalog filters
+  useEffect(() => {
+    let active = true;
+    api<{ priceRange?: { min?: number; max?: number; actualMax?: number } }>("/catalog/filters")
+      .then((res) => {
+        if (!active) return;
+        const rawMax = Number(res?.priceRange?.max || res?.priceRange?.actualMax || 0);
+        if (rawMax > 0) {
+          const ceilMax = Math.max(1_000_000, Math.ceil(rawMax / 100_000) * 100_000);
+          setPriceBoundMax(ceilMax);
+          setDraftPriceRange((prev) =>
+            prev[0] === 0 && prev[1] === 2_000_000 ? [0, ceilMax] : [prev[0], Math.min(prev[1], ceilMax)]
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Sync state if routeParams update
   useEffect(() => {
@@ -132,6 +169,11 @@ export const Catalog = memo(function Catalog({
         }
         if (selectedFit && p.formDang !== selectedFit) return false;
         if (selectedPattern && p.hoaTiet !== selectedPattern) return false;
+        if (appliedPriceRange) {
+          if (p.giaBan < appliedPriceRange[0] || p.giaBan > appliedPriceRange[1]) {
+            return false;
+          }
+        }
         return true;
       });
 
@@ -170,7 +212,7 @@ export const Catalog = memo(function Catalog({
 
       return { items: mapped, total: mockTotal };
     },
-    [search, selectedCategory, selectedColor, selectedFit, selectedPattern]
+    [search, selectedCategory, selectedColor, selectedFit, selectedPattern, appliedPriceRange]
   );
 
   // Fetch Catalog data (Full paginated feed)
@@ -189,13 +231,17 @@ export const Catalog = memo(function Catalog({
       if (selectedColor) params.append("color", selectedColor);
       if (selectedFit) params.append("fit", selectedFit);
       if (selectedPattern) params.append("pattern", selectedPattern);
+      if (appliedPriceRange) {
+        if (appliedPriceRange[0] > 0) params.append("minPrice", String(appliedPriceRange[0]));
+        if (appliedPriceRange[1] < priceBoundMax) params.append("maxPrice", String(appliedPriceRange[1]));
+      }
       params.append("sort", sortOption);
       params.append("page", String(targetPage));
       params.append("limit", "20");
 
       try {
         const res = await api<Page<Product>>(`/catalog/products?${params.toString()}`);
-        if (res && Array.isArray(res.items) && res.items.length > 0) {
+        if (res && Array.isArray(res.items)) {
           const mapped = res.items.map((p, idx) =>
             mapApiProduct(p, targetPage * 20 + idx)
           );
@@ -205,16 +251,11 @@ export const Catalog = memo(function Catalog({
             setItems((prev) => [...prev, ...mapped]);
           }
           setTotalCount(res.total ?? mapped.length);
-          setHasMore((targetPage + 1) * 20 < res.total);
+          setHasMore((targetPage + 1) * 20 < (res.total ?? mapped.length));
         } else {
-          const mockResult = getMockFilteredItems(targetPage);
-          if (targetPage === 0 || isRefresh) {
-            setItems(mockResult.items);
-          } else {
-            setItems((prev) => [...prev, ...mockResult.items]);
-          }
-          setTotalCount(mockResult.total);
-          setHasMore((targetPage + 1) * 20 < mockResult.total);
+          if (targetPage === 0 || isRefresh) setItems([]);
+          setTotalCount(0);
+          setHasMore(false);
         }
       } catch {
         const mockResult = getMockFilteredItems(targetPage);
@@ -238,6 +279,8 @@ export const Catalog = memo(function Catalog({
       selectedColor,
       selectedFit,
       selectedPattern,
+      appliedPriceRange,
+      priceBoundMax,
       sortOption,
       getMockFilteredItems,
     ]
@@ -338,6 +381,7 @@ export const Catalog = memo(function Catalog({
                 selectedFit ||
                 selectedPattern ||
                 selectedGender !== "all" ||
+                appliedPriceRange !== null ||
                 sortOption !== "newest") &&
                 st.filterToggleBtnActive,
             ]}
@@ -350,6 +394,7 @@ export const Catalog = memo(function Catalog({
                 selectedFit ||
                 selectedPattern ||
                 selectedGender !== "all" ||
+                appliedPriceRange !== null ||
                 sortOption !== "newest"
                   ? "#FFFFFF"
                   : Colors.primary
@@ -508,8 +553,14 @@ export const Catalog = memo(function Catalog({
         visible={filterSheetVisible}
         onClose={() => setFilterSheetVisible(false)}
         title="Bộ lọc & Sắp xếp nâng cao"
+        scrollable={false}
       >
-        <ScrollView style={st.sheetBody} showsVerticalScrollIndicator={false}>
+        <ScrollView
+          style={st.sheetBody}
+          showsVerticalScrollIndicator={false}
+          scrollEnabled={!isSlidingPrice}
+          keyboardShouldPersistTaps="handled"
+        >
           {/* Sắp xếp */}
           <Text style={st.sheetSectionTitle}>Sắp xếp theo</Text>
           <View style={st.sheetOptionsWrap}>
@@ -538,6 +589,22 @@ export const Catalog = memo(function Catalog({
               </Pressable>
             ))}
           </View>
+
+          {/* Khoảng giá 2 chiều (VNĐ) */}
+          <PriceRangeSlider
+            min={0}
+            max={priceBoundMax}
+            step={10000}
+            value={draftPriceRange}
+            onChange={setDraftPriceRange}
+            onChangeEnd={(rng) =>
+              setAppliedPriceRange(
+                rng[0] <= 0 && rng[1] >= priceBoundMax ? null : rng
+              )
+            }
+            onSlidingChange={setIsSlidingPrice}
+            label="Khoảng giá (VNĐ)"
+          />
 
           {/* Giới tính */}
           <Text style={st.sheetSectionTitle}>Giới tính trang phục</Text>
@@ -668,6 +735,8 @@ export const Catalog = memo(function Catalog({
                 setSelectedGender("all");
                 setSelectedCategory("all");
                 setSortOption("newest");
+                setDraftPriceRange([0, priceBoundMax]);
+                setAppliedPriceRange(null);
                 setFilterSheetVisible(false);
               }}
               style={st.resetFiltersBtn}
@@ -677,6 +746,11 @@ export const Catalog = memo(function Catalog({
 
             <Pressable
               onPress={() => {
+                setAppliedPriceRange(
+                  draftPriceRange[0] <= 0 && draftPriceRange[1] >= priceBoundMax
+                    ? null
+                    : draftPriceRange
+                );
                 setFilterSheetVisible(false);
               }}
               style={st.applyFiltersBtn}

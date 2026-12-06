@@ -250,8 +250,9 @@ export function Login() {
 
             <h1 className="mt-4 font-editorial text-3xl font-bold leading-[1.2] text-white sm:text-4xl lg:text-[42px]">
               Hệ thống Quản trị Bán lẻ Thời trang{" "}
+              <br/>
               <span className="text-accent underline decoration-accent/40 underline-offset-8">Đa kênh</span>{" "}
-              &amp; Thử đồ ảo AI 
+              &amp; Thử đồ ảo <span className="text-accent underline decoration-accent/40 underline-offset-8">AI</span>{" "} 
             </h1>
 
             <p className="mt-4 max-w-xl text-sm leading-relaxed text-white/80 sm:text-base">

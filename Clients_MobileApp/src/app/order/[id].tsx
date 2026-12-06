@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   Alert,
   Image,
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -41,6 +42,11 @@ export default function OrderDetailScreen() {
   const state = useResource<Row>(`/orders/${encodeURIComponent(id)}`);
 
   const [cancelSheetVisible, setCancelSheetVisible] = useState(false);
+  const [returnSheetVisible, setReturnSheetVisible] = useState(false);
+  const [returnReason, setReturnReason] = useState("Mặc không vừa size");
+  const [returnCustomNote, setReturnCustomNote] = useState("");
+  const [returnChannel, setReturnChannel] = useState<"SHOWROOM" | "WAREHOUSE">("SHOWROOM");
+  const [submittingReturn, setSubmittingReturn] = useState(false);
   const [vietQrSheetVisible, setVietQrSheetVisible] = useState(false);
   const [reviewSheetVisible, setReviewSheetVisible] = useState(false);
   const [selectedOrderLineId, setSelectedOrderLineId] = useState<string | null>(null);
@@ -188,9 +194,9 @@ export default function OrderDetailScreen() {
     setTimeout(() => setToast(""), 2000);
   };
 
-  const handleCancelOrder = async () => {
+  const handleCancelOrder = async (reason: string) => {
     try {
-      await api(`/orders/${encodeURIComponent(id)}/cancel`, "POST");
+      await api(`/orders/${encodeURIComponent(id)}/cancel`, "POST", { reason });
       setCancelSheetVisible(false);
       state.reload();
       void api<User>("/me", "GET").then((fresh) => {
@@ -200,6 +206,41 @@ export default function OrderDetailScreen() {
     } catch (e: any) {
       setCancelSheetVisible(false);
       showToast(e?.message || "Không thể hủy đơn hàng");
+    }
+  };
+
+  const canRequestReturn = (() => {
+    if (o?.status !== "HOAN_TAT") return false;
+    const rawTs = o?.updatedAt || o?.createdAt;
+    if (!rawTs) return true;
+    const ms = new Date(String(rawTs).replace(" ", "T")).getTime();
+    if (Number.isNaN(ms)) return true;
+    return Date.now() - ms <= 7 * 86400_000;
+  })();
+
+  const handleSubmitReturnRequest = async () => {
+    if (submittingReturn) return;
+    const finalReason = returnCustomNote.trim()
+      ? `${returnReason}: ${returnCustomNote.trim()}`
+      : returnReason;
+    setSubmittingReturn(true);
+    try {
+      await api(`/orders/${encodeURIComponent(id)}/return-request`, "POST", {
+        reason: finalReason,
+        channel: returnChannel,
+      });
+      setReturnSheetVisible(false);
+      setReturnCustomNote("");
+      state.reload();
+      showToast(
+        returnChannel === "SHOWROOM"
+          ? "Đã gửi yêu cầu đổi/trả! Mang hàng ra 162 Lê Duẩn để hoàn tất."
+          : "Đã gửi yêu cầu đổi/trả! Vui lòng gửi kiện về kho YoFaSo.",
+      );
+    } catch (e: any) {
+      showToast(e?.message || "Không thể gửi yêu cầu đổi/trả hàng");
+    } finally {
+      setSubmittingReturn(false);
     }
   };
 
@@ -389,6 +430,47 @@ export default function OrderDetailScreen() {
           )}
 
         </View>
+
+        {/* 3PL External Carrier Tracking Card */}
+        {Boolean(o?.carrierName || o?.externalTrackingCode) && (
+          <View style={st.card}>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1 }}>
+                <Ionicons name="bus-outline" size={18} color={Colors.champagneDeep} />
+                <Text style={st.cardTitle}>Đơn vị vận chuyển (3PL)</Text>
+              </View>
+              {Boolean(o?.carrierTrackingUrl) && (
+                <Pressable
+                  onPress={() => void Linking.openURL(String(o?.carrierTrackingUrl))}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 4,
+                    paddingHorizontal: 10,
+                    paddingVertical: 5,
+                    borderRadius: Radii.full,
+                    backgroundColor: Colors.champagneSubtle,
+                  }}
+                >
+                  <Text style={{ fontSize: 11.5, fontFamily: "JakartaSemiBold", color: Colors.champagneDeep }}>
+                    Tra cứu hành trình
+                  </Text>
+                  <Ionicons name="open-outline" size={13} color={Colors.champagneDeep} />
+                </Pressable>
+              )}
+            </View>
+            {Boolean(o?.carrierName) && (
+              <Text style={{ fontFamily: "JakartaSemiBold", fontSize: 14, color: Colors.primary }}>
+                {String(o?.carrierName)}
+              </Text>
+            )}
+            {Boolean(o?.externalTrackingCode) && (
+              <Text style={{ fontFamily: "Mono", fontSize: 13, color: Colors.textSecondary }}>
+                Mã vận đơn: {String(o?.externalTrackingCode)}
+              </Text>
+            )}
+          </View>
+        )}
 
         {/* Proof of Delivery (POD) Photo Card */}
         {o?.status === "HOAN_TAT" &&
@@ -668,6 +750,18 @@ export default function OrderDetailScreen() {
             <Text style={st.cancelBtnText}>HỦY ĐƠN HÀNG</Text>
           </Pressable>
         )}
+
+        {/* Return Request Action (within 7 days of HOAN_TAT) */}
+        {canRequestReturn && (
+          <Pressable
+            onPress={() => setReturnSheetVisible(true)}
+            style={[st.cancelBtn, { borderColor: Colors.champagneDeep }]}
+          >
+            <Text style={[st.cancelBtnText, { color: Colors.champagneDeep }]}>
+              YÊU CẦU ĐỔI / TRẢ HÀNG (TRONG 7 NGÀY)
+            </Text>
+          </Pressable>
+        )}
           </>
         )}
       </ScrollView>
@@ -687,7 +781,7 @@ export default function OrderDetailScreen() {
             (reason, i) => (
               <Pressable
                 key={i}
-                onPress={handleCancelOrder}
+                onPress={() => void handleCancelOrder(reason)}
                 style={st.cancelReasonOption}
               >
                 <Text style={st.cancelReasonText}>{reason}</Text>
@@ -695,6 +789,107 @@ export default function OrderDetailScreen() {
               </Pressable>
             )
           )}
+        </View>
+      </Sheet>
+
+      {/* 7-Day Return Request Sheet */}
+      <Sheet
+        visible={returnSheetVisible}
+        onClose={() => !submittingReturn && setReturnSheetVisible(false)}
+        title="Yêu cầu đổi / trả hàng (7 ngày)"
+      >
+        <View style={{ gap: 12 }}>
+          <Text style={{ fontSize: 12.5, fontFamily: "Jakarta", color: Colors.textSecondary, lineHeight: 18 }}>
+            Sản phẩm cần còn nguyên tem mác, chưa qua giặt ủi. Chọn hình thức gửi trả thuận tiện nhất cho bạn:
+          </Text>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            {(
+              [
+                { id: "SHOWROOM", label: "Mang ra Showroom\n162 Lê Duẩn" },
+                { id: "WAREHOUSE", label: "Gửi kiện về\nKho YoFaSo" },
+              ] as const
+            ).map((opt) => (
+              <Pressable
+                key={opt.id}
+                onPress={() => setReturnChannel(opt.id)}
+                style={{
+                  flex: 1,
+                  paddingVertical: 10,
+                  paddingHorizontal: 10,
+                  borderRadius: Radii.md,
+                  borderWidth: 1.5,
+                  borderColor: returnChannel === opt.id ? Colors.champagneDeep : Colors.borderHairline,
+                  backgroundColor: returnChannel === opt.id ? Colors.champagneSubtle : Colors.canvas,
+                }}
+              >
+                <Text
+                  style={{
+                    fontSize: 12,
+                    fontFamily: "JakartaSemiBold",
+                    color: returnChannel === opt.id ? Colors.champagneDeep : Colors.primary,
+                    textAlign: "center",
+                  }}
+                >
+                  {opt.label}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+
+          <Text style={{ fontSize: 13, fontFamily: "JakartaSemiBold", color: Colors.primary }}>
+            Lý do đổi / trả:
+          </Text>
+          <View style={{ gap: 6 }}>
+            {["Mặc không vừa size", "Sản phẩm lỗi / khác mô tả", "Muốn đổi màu / mẫu khác", "Lý do khác"].map(
+              (r) => (
+                <Pressable
+                  key={r}
+                  onPress={() => setReturnReason(r)}
+                  style={[
+                    st.cancelReasonOption,
+                    returnReason === r && {
+                      borderColor: Colors.champagneDeep,
+                      backgroundColor: Colors.champagneSubtle,
+                    },
+                  ]}
+                >
+                  <Text style={st.cancelReasonText}>{r}</Text>
+                  <Ionicons
+                    name={returnReason === r ? "checkmark-circle" : "ellipse-outline"}
+                    size={18}
+                    color={returnReason === r ? Colors.champagneDeep : Colors.textMuted}
+                  />
+                </Pressable>
+              ),
+            )}
+          </View>
+
+          <TextInput
+            placeholder="Ghi chú thêm (VD: muốn đổi sang size L)..."
+            placeholderTextColor={Colors.textMuted}
+            value={returnCustomNote}
+            onChangeText={setReturnCustomNote}
+            maxLength={200}
+            style={{
+              borderWidth: 1,
+              borderColor: Colors.borderHairline,
+              borderRadius: Radii.md,
+              paddingHorizontal: 12,
+              paddingVertical: 10,
+              fontFamily: "Jakarta",
+              fontSize: 13,
+              color: Colors.primary,
+              backgroundColor: Colors.canvas,
+            }}
+          />
+
+          <Button
+            title={submittingReturn ? "Đang gửi yêu cầu..." : "GỬI YÊU CẦU ĐỔI / TRẢ HÀNG"}
+            accent
+            loading={submittingReturn}
+            onPress={() => void handleSubmitReturnRequest()}
+            style={{ height: 48 }}
+          />
         </View>
       </Sheet>
 

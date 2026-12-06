@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Camera, CheckCircle2, ClipboardCheck, Minus, Plus, Send } from "lucide-react";
+import { AlertTriangle, Camera, CheckCircle2, ClipboardCheck, Minus, Plus, Search, Send, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CameraBarcodeScanner, extractScannedCode } from "@/components/barcode-scanner";
 import { auditSummary, variance, LOW_STOCK_THRESHOLD, type AuditItem } from "@/lib/warehouse";
 import { useResource } from "@/hooks/use-resource";
+import { usePersistedState } from "@/hooks/use-persisted-state";
+import { useAuth } from "@/lib/auth";
+import { matchesAny } from "@/lib/search";
 import { api } from "@/lib/api";
 import { pushToast } from "@/lib/feedback";
 
@@ -24,20 +27,30 @@ export function AuditReport({ onRefresh }: { onRefresh?: () => void }) {
     "/staff/inventory/low-stock?threshold=5",
   );
 
+  const { user } = useAuth();
   const zones = remoteZones ?? {};
   const zoneKeys = Object.keys(zones);
-  const [zone, setZone] = useState<string>("");
+  const [zone, setZone] = usePersistedState<string>("wh:audit-zone", "", { userId: user?.code });
   const [filter, setFilter] = useState<AuditFilter>("all");
+  const [searchQuery, setSearchQuery] = useState("");
   const [cameraOpen, setCameraOpen] = useState(false);
 
   useEffect(() => {
     if (zoneKeys.length > 0 && !zones[zone]) {
       setZone(zoneKeys[0]);
     }
-  }, [zones, zoneKeys, zone]);
+  }, [zones, zoneKeys, zone, setZone]);
 
-  const [counts, setCounts] = useState<Record<string, number>>({});
-  const [reason, setReason] = useState("");
+  const [counts, setCounts, { clear: clearCounts }] = usePersistedState<Record<string, number>>(
+    "wh:audit-counts",
+    {},
+    { userId: user?.code },
+  );
+  const [reason, setReason, { clear: clearReason }] = usePersistedState<string>(
+    "wh:audit-reason",
+    "",
+    { userId: user?.code },
+  );
   const [sent, setSent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -46,13 +59,16 @@ export function AuditReport({ onRefresh }: { onRefresh?: () => void }) {
 
   const filteredItems = useMemo(() => {
     return zoneData.items.filter((item) => {
+      if (searchQuery.trim() && !matchesAny(searchQuery, item.ten, item.sku, item.ke, item.mau, item.size)) {
+        return false;
+      }
       const c = counts[item.sku];
       const hasCount = c !== undefined && !Number.isNaN(c);
       if (filter === "uncounted") return !hasCount;
       if (filter === "mismatched") return hasCount && variance(item.book, c) !== 0;
       return true;
     });
-  }, [zoneData.items, counts, filter]);
+  }, [zoneData.items, counts, filter, searchQuery]);
 
   const xnt = remoteSummary ?? { tonDau: 0, nhapMoi: 0, xuatBan: 0, tonCuoi: 0 };
   const lows = remoteLows ?? [];
@@ -119,7 +135,8 @@ export function AuditReport({ onRefresh }: { onRefresh?: () => void }) {
         lines,
       });
       setSent(true);
-      setCounts({});
+      clearCounts();
+      clearReason();
       pushToast({ tone: "success", title: "Đã gửi phiếu " + draft.id + " cho chủ shop duyệt." });
       reloadZones();
       reloadSummary();
@@ -205,6 +222,28 @@ export function AuditReport({ onRefresh }: { onRefresh?: () => void }) {
                 </button>
               ))}
             </div>
+          </div>
+
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Tìm nhanh theo tên sản phẩm, SKU, màu sắc, size hoặc mã kệ..."
+              aria-label="Tìm nhanh SKU kiểm kê"
+              className="h-10 w-full rounded-md border border-border bg-background pl-9 pr-9 text-sm outline-none focus:border-primary"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                aria-label="Xóa từ khóa tìm kiếm"
+                onClick={() => setSearchQuery("")}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
           </div>
         </div>
 

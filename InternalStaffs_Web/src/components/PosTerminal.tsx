@@ -43,6 +43,8 @@ import { CameraBarcodeScanner, extractScannedCode } from "@/components/barcode-s
 import { StaffNotificationPopover } from "@/components/staff-notifications";
 import { RoleSwitcher } from "@/components/role-switcher";
 import { useRequireAuth } from "@/lib/auth";
+import { usePersistedState } from "@/hooks/use-persisted-state";
+import { matchesSearch, useDebouncedValue } from "@/lib/search";
 import { pushToast } from "@/lib/feedback";
 import { api, catalogImage } from "@/lib/api";
 import { vnLabel } from "@/lib/vietnamese-labels";
@@ -137,18 +139,101 @@ export function PosTerminal() {
   const [openingAmountInput, setOpeningAmountInput] = useState("2000000");
   const [openingShiftLoading, setOpeningShiftLoading] = useState(false);
 
-  // 4. Cart & Transaction state
-  const [don, setDon] = useState<Dong[]>([]);
-  const [customerId, setCustomerId] = useState<string | null>(null);
-  const [customer, setCustomer] = useState<Customer | null>(null);
-  const [birthday, setBirthday] = useState(false);
-  const [useLoyaltyPoints, setUseLoyaltyPoints] = useState(false);
-  const [pointRequest, setPointRequest] = useState(0);
-  const [voucher, setVoucher] = useState("");
-  const [voucherInput, setVoucherInput] = useState("");
-  const [o2oSessionId, setO2oSessionId] = useState<string | null>(null);
+  // 4. Cart & Transaction state (persisted across F5 per cashier)
+  type PosCartDraft = {
+    don: Dong[];
+    customerId: string | null;
+    customer: Customer | null;
+    birthday: boolean;
+    useLoyaltyPoints: boolean;
+    pointRequest: number;
+    voucher: string;
+    voucherInput: string;
+    o2oSessionId: string | null;
+  };
+  const EMPTY_POS_DRAFT: PosCartDraft = {
+    don: [],
+    customerId: null,
+    customer: null,
+    birthday: false,
+    useLoyaltyPoints: false,
+    pointRequest: 0,
+    voucher: "",
+    voucherInput: "",
+    o2oSessionId: null,
+  };
+  const [cartDraft, setCartDraft, cartDraftMeta] = usePersistedState<PosCartDraft>(
+    "pos:cart",
+    EMPTY_POS_DRAFT,
+    { userId: user?.code, enabled: Boolean(authorized && user?.code) },
+  );
+  const {
+    don,
+    customerId,
+    customer,
+    birthday,
+    useLoyaltyPoints,
+    pointRequest,
+    voucher,
+    voucherInput,
+    o2oSessionId,
+  } = cartDraft;
+  const setDon = useCallback(
+    (updater: Dong[] | ((prev: Dong[]) => Dong[])) =>
+      setCartDraft((prev) => ({
+        ...prev,
+        don: typeof updater === "function" ? updater(prev.don) : updater,
+      })),
+    [setCartDraft],
+  );
+  const setCustomerId = useCallback(
+    (v: string | null) => setCartDraft((prev) => ({ ...prev, customerId: v })),
+    [setCartDraft],
+  );
+  const setCustomer = useCallback(
+    (v: Customer | null) => setCartDraft((prev) => ({ ...prev, customer: v })),
+    [setCartDraft],
+  );
+  const setBirthday = useCallback(
+    (v: boolean) => setCartDraft((prev) => ({ ...prev, birthday: v })),
+    [setCartDraft],
+  );
+  const setUseLoyaltyPoints = useCallback(
+    (v: boolean) => setCartDraft((prev) => ({ ...prev, useLoyaltyPoints: v })),
+    [setCartDraft],
+  );
+  const setPointRequest = useCallback(
+    (v: number) => setCartDraft((prev) => ({ ...prev, pointRequest: v })),
+    [setCartDraft],
+  );
+  const setVoucher = useCallback(
+    (v: string) => setCartDraft((prev) => ({ ...prev, voucher: v })),
+    [setCartDraft],
+  );
+  const setVoucherInput = useCallback(
+    (v: string) => setCartDraft((prev) => ({ ...prev, voucherInput: v })),
+    [setCartDraft],
+  );
+  const setO2oSessionId = useCallback(
+    (v: string | null) => setCartDraft((prev) => ({ ...prev, o2oSessionId: v })),
+    [setCartDraft],
+  );
+
   const [activePromotions, setActivePromotions] = useState<
-    { code: string; name: string; type: string; value: number; minimumTotal: number }[]
+    {
+      code: string;
+      name: string;
+      type: string;
+      value: number;
+      minimumTotal: number;
+      maxDiscount?: number;
+      eligible?: boolean;
+      used?: boolean;
+      usedOrderId?: string | null;
+      ineligibleReason?: string | null;
+      audience?: string;
+      requiresCustomer?: boolean;
+    }[]
   >([]);
   const [serverQuote, setServerQuote] = useState<{
     comboEligible: boolean;
@@ -162,6 +247,7 @@ export function PosTerminal() {
     discountDetails: DiscountDetail[];
   } | null>(null);
   const [code, setCode] = useState("");
+  const debouncedCode = useDebouncedValue(code, 200);
   const scanRef = useRef<HTMLInputElement>(null);
 
   // Parked orders (Lưu tạm đơn)
@@ -439,10 +525,12 @@ export function PosTerminal() {
     }
   }, []);
 
-  // 4. Fetch Active Promotions from Database
-  const fetchPromotions = useCallback(async () => {
+  // 4. Fetch Active Promotions from Database (channel=POS, synced with customerId across Mobile <-> POS)
+  const fetchPromotions = useCallback(async (cid?: string | null) => {
     try {
-      const res = await api<any[]>("/promotions");
+      const params = new URLSearchParams({ channel: "POS" });
+      if (cid) params.set("customerId", cid);
+      const res = await api<any[]>(`/promotions?${params.toString()}`);
       if (Array.isArray(res)) {
         setActivePromotions(
           res.map((p) => ({
@@ -451,6 +539,13 @@ export function PosTerminal() {
             type: String(p.type || ""),
             value: Number(p.value || 0),
             minimumTotal: Number(p.minimumTotal || 0),
+            maxDiscount: p.maxDiscount != null ? Number(p.maxDiscount) : undefined,
+            eligible: p.eligible !== false,
+            used: Boolean(p.used),
+            usedOrderId: p.usedOrderId ? String(p.usedOrderId) : null,
+            ineligibleReason: p.ineligibleReason ? String(p.ineligibleReason) : null,
+            audience: p.audience ? String(p.audience) : "PUBLIC",
+            requiresCustomer: Boolean(p.requiresCustomer),
           }))
         );
       }
@@ -464,9 +559,38 @@ export function PosTerminal() {
       fetchCategories();
       fetchProducts();
       fetchShift();
-      fetchPromotions();
     }
-  }, [authorized, fetchCategories, fetchProducts, fetchShift, fetchPromotions]);
+  }, [authorized, fetchCategories, fetchProducts, fetchShift]);
+
+  useEffect(() => {
+    if (authorized) {
+      void fetchPromotions(customerId);
+    }
+  }, [authorized, customerId, fetchPromotions]);
+
+  // Lọc realtime danh sách sản phẩm bên trái khi gõ tên hoặc 1 phần mã SKU (giữ nguyên Enter cho súng quét barcode)
+  const visibleProducts = useMemo(() => {
+    if (!debouncedCode.trim()) return products;
+    return products.filter((p) => {
+      const skuList = Array.isArray(p.skus) ? p.skus.join(" ") : "";
+      const hay = `${p.name || ""} ${p.productId || ""} ${p.sku || ""} ${skuList}`;
+      return matchesSearch(hay, debouncedCode);
+    });
+  }, [products, debouncedCode]);
+
+  // Lọc realtime danh sách voucher khi thu ngân gõ text vào ô voucherInput (không phân biệt dấu)
+  const filteredPromotions = useMemo(() => {
+    const q = voucherInput.trim();
+    const list = q
+      ? activePromotions.filter((p) => matchesSearch(`${p.code} ${p.name}`, q))
+      : activePromotions.filter((p) => p.eligible && !p.used);
+    return list.sort((a, b) => {
+      const aOk = a.eligible && !a.used ? 1 : 0;
+      const bOk = b.eligible && !b.used ? 1 : 0;
+      if (aOk !== bOk) return bOk - aOk;
+      return b.value - a.value;
+    });
+  }, [activePromotions, voucherInput]);
 
   // Live quote from server (/promotions/quote) for real Combo -5% + DB Voucher + Loyalty Points stacking
   useEffect(() => {
@@ -807,7 +931,8 @@ export function PosTerminal() {
     const key = crypto.randomUUID();
     const effectiveSessionId = o2oSessionId || don.find((d) => d.sessionId)?.sessionId || undefined;
     const effectiveVoucher = birthdayActive ? "BIRTHDAY15" : voucher || undefined;
-    const isPointsOnly = method === "POINTS" || tt <= 0;
+    const isZeroTotal = tt <= 0;
+    const isPointsOnly = isZeroTotal && pointsUsed > 0;
     const payload = {
       items: don.map((d) => ({
         variantId: d.variantId || d.maQuanLy,
@@ -819,9 +944,11 @@ export function PosTerminal() {
       sessionId: effectiveSessionId,
       useLoyaltyPoints: Boolean(customerId && useLoyaltyPoints && pointsUsed > 0),
       redeemPoints: pointsUsed > 0 ? pointsUsed : undefined,
-      cashReceived: isPointsOnly ? 0 : tendered,
+      cashReceived: isZeroTotal ? 0 : tendered,
       paymentMethod: isPointsOnly
         ? "DIEM_THUONG"
+        : isZeroTotal
+        ? "TIEN_MAT_TAI_QUAY"
         : method === "CASH"
         ? "TIEN_MAT_TAI_QUAY"
         : "VIETQR_TAI_QUAY",
@@ -846,8 +973,8 @@ export function PosTerminal() {
         customerName: customer?.name ?? "Khách tại quầy",
         customerPhone: customer?.phone ?? "",
         cashierId: user?.name || "Thu ngân",
-        method: isPointsOnly ? "POINTS" : method,
-        tendered: isPointsOnly ? 0 : tendered,
+        method: isPointsOnly ? "POINTS" : isZeroTotal ? "CASH" : method,
+        tendered: isZeroTotal ? 0 : tendered,
         total: Number(res.total ?? tt),
         status: "HOAN_TAT",
         channel: "TAI_QUAY_POS",
@@ -859,20 +986,13 @@ export function PosTerminal() {
         detail: "Tồn kho Single Pool đã được trừ tự động & ghi nhận sổ cái kho",
       });
 
-      // Update current shift sales
+      // Update current shift sales, stock & voucher usage
       fetchShift();
-      // Reload products to refresh stock
       fetchProducts();
+      void fetchPromotions(null);
 
-      // Reset cart
-      setDon([]);
-      setCustomerId(null);
-      setCustomer(null);
-      setBirthday(false);
-      setUseLoyaltyPoints(false);
-      setPointRequest(0);
-      setVoucher("");
-      setO2oSessionId(null);
+      // Reset cart & clear persisted F5 draft
+      cartDraftMeta.clear();
       setServerQuote(null);
 
       return createdOrder;
@@ -962,10 +1082,29 @@ export function PosTerminal() {
     const v = (explicitCode ?? voucherInput).trim().toUpperCase();
     if (!v) return;
     const found = activePromotions.find((p) => p.code.toUpperCase() === v);
+    if (found?.used) {
+      pushToast({
+        tone: "warning",
+        title: `Mã ${v} đã được khách sử dụng${found.usedOrderId ? ` ở đơn #${found.usedOrderId}` : ""}`,
+        detail: "Đồng bộ đa kênh Mobile App & POS — không thể áp dụng lại.",
+      });
+      return;
+    }
+    if (found && found.eligible === false) {
+      setVoucherInput(v);
+      pushToast({
+        tone: "warning",
+        title: `Không thể áp dụng mã ${v}`,
+        detail: found.ineligibleReason || "Khách hàng chưa đủ điều kiện áp dụng mã này.",
+      });
+      return;
+    }
     if (found && tong > 0 && tong < found.minimumTotal) {
+      setVoucherInput(v);
       pushToast({
         tone: "warning",
         title: `Mã ${v} yêu cầu đơn tối thiểu ${vnd(found.minimumTotal)}`,
+        detail: `Cần mua thêm ${vnd(found.minimumTotal - tong)} để áp dụng mã này.`,
       });
       return;
     }
@@ -1238,11 +1377,21 @@ export function PosTerminal() {
                 onKeyDown={(e) => {
                   if (e.key === "Enter") void scanBarcode();
                 }}
-                placeholder="Quét mã vạch barcode / nhập SKU rồi nhấn Enter…"
-                className="h-12 w-full rounded-lg border-2 border-primary bg-surface-muted pl-12 pr-4 font-mono text-sm xl:pr-40 outline-none placeholder:text-muted-foreground focus:bg-surface focus:border-accent"
+                placeholder="Tìm tên sản phẩm / SKU realtime hoặc quét barcode rồi Enter…"
+                className="h-12 w-full rounded-lg border-2 border-primary bg-surface-muted pl-12 pr-10 font-mono text-sm xl:pr-44 outline-none placeholder:text-muted-foreground focus:bg-surface focus:border-accent"
               />
+              {code && (
+                <button
+                  type="button"
+                  onClick={() => setCode("")}
+                  aria-label="Xóa tìm kiếm"
+                  className="absolute right-3 xl:right-36 top-1/2 -translate-y-1/2 rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
               <span className="absolute right-4 top-1/2 hidden -translate-y-1/2 font-mono xl:block text-[11px] text-muted-foreground">
-                BARCODE · ENTER
+                TÌM NHANH · ENTER
               </span>
             </div>
             <Button
@@ -1415,10 +1564,14 @@ export function PosTerminal() {
                 <Loader2 className="h-6 w-6 animate-spin text-accent" />
                 <span>Đang tải sản phẩm…</span>
               </div>
-            ) : products.length === 0 ? (
+            ) : visibleProducts.length === 0 ? (
               <div className="flex h-64 flex-col items-center justify-center text-center text-muted-foreground">
                 <ShoppingBag className="h-10 w-10 mb-2 opacity-40" />
-                <p>Không tìm thấy sản phẩm trong danh mục này.</p>
+                <p>
+                  {debouncedCode.trim()
+                    ? `Không tìm thấy sản phẩm hoặc SKU khớp "${debouncedCode.trim()}".`
+                    : "Không tìm thấy sản phẩm trong danh mục này."}
+                </p>
               </div>
             ) : (
               <div
@@ -1427,7 +1580,7 @@ export function PosTerminal() {
                   gridTemplateColumns: `repeat(auto-fill, minmax(${splitRatio >= 65 ? "200px" : "160px"}, 1fr))`,
                 }}
               >
-                {products.map((p) => {
+                {visibleProducts.map((p) => {
                   const imgUrl = p.coverUrl ? catalogImage(p.coverUrl) : "/assets/p-shirt.jpg";
                   return (
                     <article
@@ -1646,6 +1799,21 @@ export function PosTerminal() {
 
           {/* Checkout & Summary Area */}
           <div className="space-y-3 border-t border-border p-4 bg-surface">
+            {cartDraftMeta.restored && don.length > 0 && (
+              <div className="flex items-center justify-between rounded-md border border-info/30 bg-info-subtle/50 px-3 py-1.5 text-[11px] text-info">
+                <span>Đã khôi phục giỏ hàng đang dang dở sau khi tải lại trang.</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    cartDraftMeta.clear();
+                    setServerQuote(null);
+                  }}
+                  className="font-semibold underline hover:no-underline"
+                >
+                  Xóa nháp
+                </button>
+              </div>
+            )}
             {/* Voucher input */}
             <div className="flex gap-2">
               <div className="relative flex-1">
@@ -1654,29 +1822,101 @@ export function PosTerminal() {
                   value={voucherInput}
                   onChange={(e) => setVoucherInput(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && applyVoucher()}
-                  placeholder="Nhập mã khuyến mãi từ hệ thống…"
-                  className="h-9 w-full rounded-md border border-border bg-background pl-9 pr-3 font-mono text-xs uppercase outline-none focus:border-primary"
+                  placeholder="Gõ tên hoặc mã voucher để lọc realtime…"
+                  className="h-9 w-full rounded-md border border-border bg-background pl-9 pr-8 font-mono text-xs uppercase outline-none focus:border-primary"
                 />
+                {voucherInput && (
+                  <button
+                    type="button"
+                    onClick={() => setVoucherInput("")}
+                    aria-label="Xóa mã voucher đang gõ"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
               <Button variant="outline" onClick={() => applyVoucher()} className="h-9 px-3 text-xs font-semibold">
                 Áp dụng
               </Button>
             </div>
 
-            {activePromotions.length > 0 && !voucher && (
+            {!voucher && voucherInput.trim().length > 0 && (
+              <div className="max-h-40 overflow-y-auto rounded-lg border border-border bg-background divide-y divide-border text-xs shadow-xs">
+                {filteredPromotions.length === 0 ? (
+                  <p className="px-3 py-2 text-muted-foreground">Không tìm thấy voucher phù hợp tại quầy POS.</p>
+                ) : (
+                  filteredPromotions.slice(0, 6).map((p) => {
+                    const shortfall = p.minimumTotal > 0 && tong < p.minimumTotal ? p.minimumTotal - tong : 0;
+                    const disabled = Boolean(p.used || p.eligible === false);
+                    return (
+                      <button
+                        key={p.code}
+                        type="button"
+                        onClick={() => applyVoucher(p.code)}
+                        className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left transition-colors ${
+                          disabled ? "opacity-60 hover:bg-muted/40" : "hover:bg-accent-subtle/50"
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="font-mono font-bold text-accent-hover truncate">{p.code}</p>
+                          <p className="text-[11px] text-muted-foreground truncate">{p.name}</p>
+                          {(p.ineligibleReason || shortfall > 0) && (
+                            <p className="text-[10px] text-destructive">
+                              {p.ineligibleReason || `Mua thêm ${vnd(shortfall)} để dùng`}
+                            </p>
+                          )}
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[10px] font-bold ${
+                            p.used
+                              ? "bg-muted text-muted-foreground"
+                              : p.eligible === false
+                                ? "bg-warning-subtle text-warning"
+                                : "bg-success-subtle text-success"
+                          }`}
+                        >
+                          {p.used
+                            ? "Đã dùng"
+                            : p.type === "PHAN_TRAM"
+                              ? `-${p.value}%`
+                              : `-${vnd(p.value)}`}
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            )}
+
+            {!voucher && !voucherInput.trim() && filteredPromotions.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
-                {activePromotions.slice(0, 4).map((p) => (
+                {filteredPromotions.slice(0, 5).map((p) => (
                   <button
                     key={p.code}
                     type="button"
                     onClick={() => applyVoucher(p.code)}
-                    title={p.name}
+                    title={`${p.name}${p.minimumTotal > 0 ? ` (Đơn từ ${vnd(p.minimumTotal)})` : ""}`}
                     className="rounded-full border border-accent/40 bg-accent-subtle/60 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-accent-hover hover:bg-accent-subtle"
                   >
                     {p.code}
                   </button>
                 ))}
               </div>
+            )}
+
+            {!customerId && !voucher && (
+              <p className="text-[11px] text-muted-foreground">
+                Khách vãng lai vô danh chỉ hiện mã công khai.{" "}
+                <button
+                  type="button"
+                  onClick={() => setPanel("loyalty")}
+                  className="font-semibold text-accent-hover underline"
+                >
+                  Gán SĐT khách (F2)
+                </button>{" "}
+                để mở khóa ưu đãi thành viên &amp; mã 1 lần.
+              </p>
             )}
 
             {voucher && (
@@ -1739,7 +1979,7 @@ export function PosTerminal() {
                     <span>
                       Đổi điểm tích lũy{" "}
                       <span className="font-mono text-accent-hover">
-                        ({customer.points}đ có sẵn)
+                        ({customer.points.toLocaleString("vi-VN")} điểm có sẵn)
                       </span>
                     </span>
                   </span>

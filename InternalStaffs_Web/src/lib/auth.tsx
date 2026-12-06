@@ -11,6 +11,7 @@ import {
 } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { api, ApiError, noteActivity } from "./api";
+import { clearAllDrafts } from "@/hooks/use-persisted-state";
 
 export type Role =
   | "ROLE_SHOP_ADMIN"
@@ -440,6 +441,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = async () => {
     await Promise.allSettled(Array.from(logoutCleanupListeners).map((fn) => fn()));
+    clearAllDrafts();
     setUser(null);
     window.localStorage.removeItem(STORAGE_KEY);
     try {

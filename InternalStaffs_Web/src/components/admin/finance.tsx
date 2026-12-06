@@ -1,7 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Bar,
+  BarChart,
   CartesianGrid,
   Cell,
+  Legend,
   Line,
   LineChart,
   Pie,
@@ -67,8 +70,16 @@ interface MoneyFlowItem {
   pending?: number;
 }
 
+interface DailyCashVsTransfer {
+  day: string;
+  cash: number;
+  transfer: number;
+  points?: number;
+}
+
 interface FinanceApiResponse {
   daily?: DailyFinance[];
+  dailyCashVsTransfer?: DailyCashVsTransfer[];
   hourly?: HourlyFinance[];
   monthly?: MonthlyFinance[];
   payments?: PaymentBreakdown[];
@@ -78,6 +89,7 @@ interface FinanceApiResponse {
   totalOrders?: number;
   completedOrders?: number;
   returnedOrders?: number;
+  editedPosOrdersCount?: number;
 }
 
 /** Chuyển định dạng ngày YYYY-MM-DD sang DD/MM/YYYY */
@@ -144,6 +156,7 @@ export function Finance() {
   // Dữ liệu từ MySQL thật
   const [apiData, setApiData] = useState<FinanceApiResponse | null>(null);
   const [loadingFinance, setLoadingFinance] = useState(false);
+  const [paymentViewMode, setPaymentViewMode] = useState<"grouped" | "detailed">("grouped");
   const [activeFlowId, setActiveFlowId] = useState<string | null>(null);
   const [localFlows, setLocalFlows] = useState<MoneyFlowItem[]>([]);
   const [aiSummary, setAiSummary] = useState<ExecutiveAiSummary | null>(null);
@@ -172,10 +185,25 @@ export function Finance() {
     }
   };
 
-  const loadFinanceReport = async () => {
+  const effectiveRange = useMemo(() => {
+    const today = isoDateDaysAgo(0);
+    if (period === "today") return { from: today, to: today };
+    if (period === "week") return { from: isoDateDaysAgo(6), to: today };
+    if (period === "month") return { from: isoDateDaysAgo(29), to: today };
+    if (period === "custom") return { from: start || undefined, to: end || undefined };
+    return { from: undefined, to: undefined };
+  }, [period, start, end]);
+
+  const loadFinanceReport = useCallback(async () => {
     setLoadingFinance(true);
     try {
-      const data = await api<FinanceApiResponse | DailyFinance[]>("/admin/reports/finance");
+      const params = new URLSearchParams();
+      if (effectiveRange.from) params.set("from", effectiveRange.from);
+      if (effectiveRange.to) params.set("to", effectiveRange.to);
+      const qs = params.toString();
+      const data = await api<FinanceApiResponse | DailyFinance[]>(
+        `/admin/reports/finance${qs ? `?${qs}` : ""}`,
+      );
       if (data && typeof data === "object") {
         if ("daily" in data && Array.isArray(data.daily)) {
           setApiData(data as FinanceApiResponse);
@@ -183,7 +211,6 @@ export function Finance() {
             setLocalFlows(data.flows);
           }
         } else if (Array.isArray(data)) {
-          // Tương thích ngược nếu API trả về mảng daily
           setApiData({ daily: data });
         }
       }
@@ -192,11 +219,11 @@ export function Finance() {
     } finally {
       setLoadingFinance(false);
     }
-  };
+  }, [effectiveRange.from, effectiveRange.to]);
 
   useEffect(() => {
-    loadFinanceReport();
-  }, []);
+    void loadFinanceReport();
+  }, [loadFinanceReport]);
 
   const dailyList: DailyFinance[] = apiData?.daily || [];
   const hourlyList: HourlyFinance[] = apiData?.hourly || [];
@@ -341,47 +368,63 @@ export function Finance() {
     return chartData.reduce((sum, item) => sum + item.pos, 0);
   }, [chartData]);
 
-  // 1) Dữ liệu Cơ cấu thanh toán (Donut Chart) từ MySQL
+  // 1) Dữ liệu Cơ cấu thanh toán (Donut Chart) từ MySQL — đủ 6 phương thức + chế độ gộp Tiền mặt vs Chuyển khoản
   const paymentChartData = useMemo(() => {
     const rawPayments = apiData?.payments || [];
-    let vietqrTotal = 0;
-    let cashTotal = 0;
-    let codTotal = 0;
-
+    const byMethod: Record<string, number> = {
+      TIEN_MAT_TAI_QUAY: 0,
+      VIETQR_TAI_QUAY: 0,
+      COD_TIEN_MAT_KHI_NHAN: 0,
+      COD_VIETQR_KHI_NHAN: 0,
+      VIETQR_CHUYEN_KHOAN_ONLINE: 0,
+      DIEM_THUONG: 0,
+    };
     for (const p of rawPayments) {
-      const val = Number(p.total || 0);
-      if (p.method === "VIETQR_CHUYEN_KHOAN_ONLINE" || p.method === "VIETQR_TAI_QUAY") {
-        vietqrTotal += val;
-      } else if (p.method === "TIEN_MAT_TAI_QUAY") {
-        cashTotal += val;
-      } else if (p.method === "COD_TIEN_MAT_KHI_NHAN") {
-        codTotal += val;
-      }
+      byMethod[p.method] = (byMethod[p.method] || 0) + Number(p.total || 0);
     }
 
-    const grandTotal = vietqrTotal + cashTotal + codTotal;
-    const items = [
-      {
-        name: "VietQR",
-        value: vietqrTotal,
-        color: PAYMENT_COLORS.VIETQR,
-        percent: grandTotal > 0 ? ((vietqrTotal / grandTotal) * 100).toFixed(1) : "0",
-      },
-      {
-        name: "Tiền mặt POS",
-        value: cashTotal,
-        color: PAYMENT_COLORS.TIEN_MAT,
-        percent: grandTotal > 0 ? ((cashTotal / grandTotal) * 100).toFixed(1) : "0",
-      },
-      {
-        name: "COD khi nhận",
-        value: codTotal,
-        color: PAYMENT_COLORS.COD,
-        percent: grandTotal > 0 ? ((codTotal / grandTotal) * 100).toFixed(1) : "0",
-      },
-    ];
-    return { items, grandTotal };
-  }, [apiData?.payments]);
+    const totalCash = byMethod.TIEN_MAT_TAI_QUAY + byMethod.COD_TIEN_MAT_KHI_NHAN;
+    const totalTransfer =
+      byMethod.VIETQR_CHUYEN_KHOAN_ONLINE + byMethod.VIETQR_TAI_QUAY + byMethod.COD_VIETQR_KHI_NHAN;
+    const totalPoints = byMethod.DIEM_THUONG;
+    const grandTotal = totalCash + totalTransfer + totalPoints;
+
+    const pct = (v: number) => (grandTotal > 0 ? ((v / grandTotal) * 100).toFixed(1) : "0");
+    if (paymentViewMode === "grouped") {
+      const items = [
+        { name: "Chuyển khoản (VietQR)", value: totalTransfer, color: "#2563eb", percent: pct(totalTransfer) },
+        { name: "Tiền mặt (POS + COD)", value: totalCash, color: "#059669", percent: pct(totalCash) },
+        ...(totalPoints > 0
+          ? [{ name: "Điểm thưởng (0đ)", value: totalPoints, color: "#9333ea", percent: pct(totalPoints) }]
+          : []),
+      ];
+      return { items, grandTotal };
+    }
+
+    const detailed = [
+      { name: "VietQR Online", value: byMethod.VIETQR_CHUYEN_KHOAN_ONLINE, color: "#2563eb" },
+      { name: "VietQR tại quầy POS", value: byMethod.VIETQR_TAI_QUAY, color: "#0ea5e9" },
+      { name: "COD VietQR khi nhận", value: byMethod.COD_VIETQR_KHI_NHAN, color: "#6366f1" },
+      { name: "Tiền mặt POS", value: byMethod.TIEN_MAT_TAI_QUAY, color: "#059669" },
+      { name: "COD Tiền mặt", value: byMethod.COD_TIEN_MAT_KHI_NHAN, color: "#d97706" },
+      { name: "Điểm thưởng", value: byMethod.DIEM_THUONG, color: "#9333ea" },
+    ]
+      .filter((x) => x.value > 0)
+      .map((x) => ({ ...x, percent: pct(x.value) }));
+
+    return {
+      items: detailed.length > 0 ? detailed : [{ name: "Chưa có dữ liệu", value: 0, color: "#cbd5e1", percent: "0" }],
+      grandTotal,
+    };
+  }, [apiData?.payments, paymentViewMode]);
+
+  const cashVsTransferChartData = useMemo(() => {
+    return (apiData?.dailyCashVsTransfer || []).map((d) => ({
+      day: formatDisplayDate(d.day),
+      cash: Number(d.cash || 0),
+      transfer: Number(d.transfer || 0),
+    }));
+  }, [apiData?.dailyCashVsTransfer]);
 
   // 2) Dữ liệu Cơ cấu phân khúc khách hàng (Pie Chart) từ MySQL
   const customerChartData = useMemo(() => {
@@ -737,14 +780,33 @@ export function Finance() {
         {/* BIỂU ĐỒ 1: CƠ CẤU THANH TOÁN (DONUT CHART) */}
         <section className="flex flex-col justify-between rounded-xl border border-border bg-surface p-5 shadow-sm">
           <div>
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-base font-semibold">Cơ cấu phương thức thanh toán</h3>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  Phân bổ doanh thu theo cổng thanh toán từ hệ thống
+                  Đồng bộ theo kỳ lọc · Đủ 6 phương thức thanh toán
                 </p>
               </div>
-              <Badge tone="neutral">Đa kênh</Badge>
+              <div className="flex items-center gap-1 rounded-lg border border-border bg-surface-muted p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setPaymentViewMode("grouped")}
+                  className={`rounded-md px-2 py-1 font-semibold ${
+                    paymentViewMode === "grouped" ? "bg-surface text-foreground shadow-xs" : "text-muted-foreground"
+                  }`}
+                >
+                  Tiền mặt vs CK
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPaymentViewMode("detailed")}
+                  className={`rounded-md px-2 py-1 font-semibold ${
+                    paymentViewMode === "detailed" ? "bg-surface text-foreground shadow-xs" : "text-muted-foreground"
+                  }`}
+                >
+                  Chi tiết 6 PTTT
+                </button>
+              </div>
             </div>
 
             <div className="relative my-4 h-64 w-full">
@@ -845,6 +907,42 @@ export function Finance() {
           </div>
         </section>
       </div>
+
+      {/* 3B) BIỂU ĐỒ CỘT CHỒNG SO SÁNH TIỀN MẶT VS CHUYỂN KHOẢN THEO NGÀY */}
+      <section className="mt-7 rounded-xl border border-border bg-surface p-5 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-base font-semibold">Biểu đồ đối chiếu Tiền mặt vs Chuyển khoản theo ngày</h3>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Theo dõi biến động tỷ trọng dòng tiền mặt tại quầy/COD so với chuyển khoản VietQR trong kỳ đã chọn
+            </p>
+          </div>
+          {(apiData?.editedPosOrdersCount ?? 0) > 0 && (
+            <Badge tone="warning">
+              Có {apiData?.editedPosOrdersCount} đơn POS từng chỉnh sửa PTTT trong kỳ
+            </Badge>
+          )}
+        </div>
+        <div className="mt-4 h-64 w-full">
+          {cashVsTransferChartData.length > 0 ? (
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={cashVsTransferChartData} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                <XAxis dataKey="day" tick={{ fontSize: 11 }} />
+                <YAxis tickFormatter={(v) => `${Math.round(Number(v) / 1000)}k`} tick={{ fontSize: 11 }} />
+                <Tooltip formatter={(v: any) => vnd(Number(v || 0))} />
+                <Legend />
+                <Bar dataKey="cash" stackId="a" name="Tiền mặt (POS + COD)" fill="#059669" />
+                <Bar dataKey="transfer" stackId="a" name="Chuyển khoản (VietQR)" fill="#2563eb" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          ) : (
+            <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
+              Chưa có dữ liệu dòng tiền phát sinh trong kỳ đã chọn.
+            </div>
+          )}
+        </div>
+      </section>
 
       {/* 4) ĐỐI SOÁT TÀI CHÍNH CHỐNG THẤT THOÁT (DỮ LIỆU THẬT TỪ DATABASE) */}
       <section className="mt-8 border-t border-border pt-6">
