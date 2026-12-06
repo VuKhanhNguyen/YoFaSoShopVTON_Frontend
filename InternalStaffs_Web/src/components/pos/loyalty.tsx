@@ -196,7 +196,7 @@ export function Loyalty({
           <UserRound className="h-6 w-6 shrink-0 text-accent" />
           <span>
             Nhập SĐT để tra cứu Hội viên hoặc tạo nhanh hồ sơ{" "}
-            <span className="font-semibold text-foreground">Khách vãng lai (VT006)</span> tích &amp; đổi điểm thưởng ngay tại quầy.
+            <span className="font-semibold text-foreground">Khách vãng lai</span> tích &amp; đổi điểm thưởng ngay tại quầy.
           </span>
         </div>
       )}

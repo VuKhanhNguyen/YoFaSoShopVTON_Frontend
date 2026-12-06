@@ -539,7 +539,7 @@ export function LiveChatCSKH({
                 Chọn một khách hàng để bắt đầu trò chuyện
               </p>
               <p className="max-w-sm text-xs text-muted-foreground">
-                Danh sách bên trái hiển thị toàn bộ khách hàng (ROLE_CUSTOMER). Người vừa nhắn tin sẽ tự động nổi lên đầu.
+                Danh sách bên trái hiển thị toàn bộ khách hàng. Người vừa nhắn tin sẽ tự động nổi lên đầu.
               </p>
             </div>
           ) : (

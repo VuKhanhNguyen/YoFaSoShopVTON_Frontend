@@ -85,6 +85,7 @@ export const VIETNAMESE_LABELS: Record<string, string> = {
   DA_DONG_CHO_DUYET: "Đã đóng ca, chờ duyệt",
   DA_DUYET: "Đã duyệt",
   YEU_CAU_DEM_LAI: "Yêu cầu đếm lại",
+  CHUA_MO_CA: "Chưa mở ca",
 
   // Biến động kho (BienDongKho.LoaiBienDong)
   BAN_TAI_QUAY: "Bán tại quầy",
@@ -233,6 +234,26 @@ export const VIETNAMESE_LABELS: Record<string, string> = {
   HEN_GIAO_LAI: "Khách hẹn giao lại",
   SAI_DIA_CHI: "Sai địa chỉ giao hàng",
   TU_CHOI_NHAN: "Khách từ chối nhận hàng",
+
+  // Phiếu Thu / Chi két ca POS
+  THU: "Phiếu thu két",
+  CHI: "Phiếu chi két",
+  BO_SUNG_TIEN_LE: "Tiếp tiền lẻ đầu/giữa ca",
+  NOP_KET_TONG: "Rút nộp két tổng",
+  HOAN_TIEN_TRA_HANG: "Hoàn tiền mặt trả hàng",
+  CHI_VAN_HANH: "Chi vặt vận hành",
+  CASH: "Tiền mặt tại quầy",
+  QR: "VietQR tại quầy", 
+  POINTS: "Thanh toán bằng điểm thưởng",
+
+  // Đơn vị vận chuyển 3PL & Vùng phí ship
+  NOI_TINH: "Nội tỉnh",
+  LIEN_TINH: "Liên tỉnh",
+  TOAN_QUOC: "Toàn quốc",
+  NOI_THANH_DA_NANG: "Nội thành Đà Nẵng",
+  CAN_VUNG_MIEN_TRUNG: "Miền Trung cận vùng",
+  LIEN_MIEN: "Liên miền toàn quốc",
+
 };
 
 /**

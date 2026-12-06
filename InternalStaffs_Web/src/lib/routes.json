@@ -29,6 +29,22 @@
   },
   {
     "method": "POST",
+    "path": "/admin/carriers"
+  },
+  {
+    "method": "PUT",
+    "path": "/admin/carriers/{id}"
+  },
+  {
+    "method": "PATCH",
+    "path": "/admin/carriers/{id}/status"
+  },
+  {
+    "method": "DELETE",
+    "path": "/admin/carriers/{id}"
+  },
+  {
+    "method": "POST",
     "path": "/admin/categories"
   },
   {
@@ -480,6 +496,10 @@
     "path": "/orders/{id}/cancel"
   },
   {
+    "method": "POST",
+    "path": "/orders/{id}/return-request"
+  },
+  {
     "method": "GET",
     "path": "/pos/cod-settlements"
   },
@@ -497,7 +517,15 @@
   },
   {
     "method": "POST",
+    "path": "/pos/customers/walk-in"
+  },
+  {
+    "method": "POST",
     "path": "/pos/orders"
+  },
+  {
+    "method": "PATCH",
+    "path": "/pos/orders/{id}"
   },
   {
     "method": "GET",
@@ -518,6 +546,18 @@
   {
     "method": "POST",
     "path": "/pos/shifts/{id}/close"
+  },
+  {
+    "method": "GET",
+    "path": "/pos/shifts/{shiftId}/cash-movements"
+  },
+  {
+    "method": "POST",
+    "path": "/pos/shifts/{shiftId}/cash-movements"
+  },
+  {
+    "method": "DELETE",
+    "path": "/pos/shifts/{shiftId}/cash-movements/{id}"
   },
   {
     "method": "GET",
@@ -596,6 +636,10 @@
     "path": "/search-new-address"
   },
   {
+    "method": "GET",
+    "path": "/staff/carriers"
+  },
+  {
     "method": "POST",
     "path": "/staff/inventory/adjustments"
   },
@@ -638,6 +682,10 @@
   {
     "method": "GET",
     "path": "/staff/orders"
+  },
+  {
+    "method": "GET",
+    "path": "/staff/orders/return-lookup"
   },
   {
     "method": "GET",

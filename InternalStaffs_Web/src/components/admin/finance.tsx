@@ -857,7 +857,7 @@ export function Finance() {
               <div>
                 <h3 className="text-base font-semibold">Cơ cấu phân khúc khách hàng & CRM</h3>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  Doanh thu theo hạng thành viên & khách vãng lai từ bảng NguoiDung
+                  Doanh thu theo hạng thành viên & khách vãng lai
                 </p>
               </div>
               <Badge tone="neutral">Khách hàng</Badge>
