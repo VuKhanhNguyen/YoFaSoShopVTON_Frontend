@@ -156,6 +156,7 @@ function LiveVtonCameraSession({
   const [holdState, setHoldState] = useState<GestureHoldState>(EMPTY_GESTURE_HOLD);
   const [countdown, setCountdown] = useState<number>(PALM_COUNTDOWN_SECONDS);
   const [camError, setCamError] = useState("");
+  const [liveHint, setLiveHint] = useState("");
 
   const device = visionCamera.useCameraDevice(cameraPos);
   const gestureSupported = isHandGestureNativeAvailable();
@@ -171,6 +172,13 @@ function LiveVtonCameraSession({
   const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const countdownIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const capturingLockRef = useRef(false);
+  const lastHintRef = useRef("");
+
+  const updateLiveHint = useCallback((nextHint: string) => {
+    if (lastHintRef.current === nextHint) return;
+    lastHintRef.current = nextHint;
+    setLiveHint(nextHint);
+  }, []);
 
   const clearScheduledTimers = useCallback(() => {
     for (const t of timersRef.current) clearTimeout(t);
@@ -213,6 +221,7 @@ function LiveVtonCameraSession({
       phaseRef.current = "CAPTURING";
       setPhase("CAPTURING");
       setCamError("");
+      updateLiveHint("");
 
       try {
         const useFlash = cameraPos === "back" && Boolean(device?.hasFlash) && flashOn;
@@ -250,7 +259,16 @@ function LiveVtonCameraSession({
         );
       }
     },
-    [cameraPos, clearScheduledTimers, device, flashOn, onCapture, photoOutput, scanGateSync]
+    [
+      cameraPos,
+      clearScheduledTimers,
+      device,
+      flashOn,
+      onCapture,
+      photoOutput,
+      scanGateSync,
+      updateLiveHint,
+    ]
   );
 
   const cancelActiveSequence = useCallback(() => {
@@ -261,8 +279,9 @@ function LiveVtonCameraSession({
     holdRef.current = EMPTY_GESTURE_HOLD;
     setHoldState(EMPTY_GESTURE_HOLD);
     setCountdown(PALM_COUNTDOWN_SECONDS);
+    updateLiveHint("");
     scanGateSync.setBlocking(1);
-  }, [clearScheduledTimers, scanGateSync]);
+  }, [clearScheduledTimers, scanGateSync, updateLiveHint]);
 
   const startVictoryCaptureSequence = useCallback(() => {
     scanGateSync.setBlocking(0);
@@ -270,13 +289,14 @@ function LiveVtonCameraSession({
     phaseRef.current = "VICTORY_LOWER_HAND";
     setPhase("VICTORY_LOWER_HAND");
     setHoldState(EMPTY_GESTURE_HOLD);
+    updateLiveHint("");
     if (Platform.OS === "android") Vibration.vibrate(45);
 
     const timer = setTimeout(() => {
       void executeShutter("VICTORY");
     }, VICTORY_LOWER_HAND_MS);
     timersRef.current.push(timer);
-  }, [clearScheduledTimers, executeShutter, scanGateSync]);
+  }, [clearScheduledTimers, executeShutter, scanGateSync, updateLiveHint]);
 
   const startPalmCountdownSequence = useCallback(() => {
     scanGateSync.setBlocking(0);
@@ -284,6 +304,7 @@ function LiveVtonCameraSession({
     phaseRef.current = "PALM_COUNTDOWN";
     setPhase("PALM_COUNTDOWN");
     setHoldState(EMPTY_GESTURE_HOLD);
+    updateLiveHint("");
     setCountdown(PALM_COUNTDOWN_SECONDS);
     if (Platform.OS === "android") Vibration.vibrate([0, 40, 60, 40]);
 
@@ -302,7 +323,7 @@ function LiveVtonCameraSession({
         void executeShutter("OPEN_PALM");
       }
     }, 1000);
-  }, [clearScheduledTimers, executeShutter, scanGateSync]);
+  }, [clearScheduledTimers, executeShutter, scanGateSync, updateLiveHint]);
 
   const handleFramePackedOnJS = useCallback(
     (
@@ -332,6 +353,23 @@ function LiveVtonCameraSession({
           holdRef.current = next;
           setHoldState(next);
 
+          if (next.gesture || triggered) {
+            updateLiveHint("");
+          } else if ((res.handCount ?? 0) > 0) {
+            const pct = Math.round(Number(res.score ?? 0) * 100);
+            if (res.gesture === "Open_Palm") {
+              updateLiveHint(`🖐️ Đã thấy bàn tay (${pct}%) — xòe đều 5 ngón hướng camera`);
+            } else if (res.gesture === "Victory") {
+              updateLiveHint(`✌️ Đã thấy 2 ngón (${pct}%) — giơ rõ hơn trước camera`);
+            } else {
+              updateLiveHint(
+                `Đã thấy tay (${res.gesture || "None"}) — giơ rõ ✌️ hoặc xòe thẳng 5 ngón 🖐️`
+              );
+            }
+          } else {
+            updateLiveHint("");
+          }
+
           if (triggered === "Victory") {
             startVictoryCaptureSequence();
           } else if (triggered === "Open_Palm") {
@@ -345,7 +383,7 @@ function LiveVtonCameraSession({
           busyInferSync.setBlocking(0);
         });
     },
-    [busyInferSync, startPalmCountdownSequence, startVictoryCaptureSequence]
+    [busyInferSync, startPalmCountdownSequence, startVictoryCaptureSequence, updateLiveHint]
   );
 
   const frameOutput = visionCamera.useFrameOutput({
@@ -365,7 +403,7 @@ function LiveVtonCameraSession({
 
         const g = globalThis as { __yfsLastSampleMs?: number };
         const now = Date.now();
-        if (g.__yfsLastSampleMs && now - g.__yfsLastSampleMs < 34) {
+        if (g.__yfsLastSampleMs && now - g.__yfsLastSampleMs < 50) {
           return;
         }
         if (!frame.isValid || !frame.hasPixelBuffer) return;
@@ -382,7 +420,7 @@ function LiveVtonCameraSession({
           frame.height | 0,
           rowStride,
           frame.pixelFormat === "rgb-bgra-8-bit",
-          192
+          320
         );
         if (!packed) return;
 
@@ -411,6 +449,7 @@ function LiveVtonCameraSession({
     if (phase !== "IDLE") return;
     holdRef.current = EMPTY_GESTURE_HOLD;
     setHoldState(EMPTY_GESTURE_HOLD);
+    updateLiveHint("");
     setFlashOn(false);
     void resetGestureSession();
     setCameraPos((prev) => (prev === "front" ? "back" : "front"));
@@ -650,20 +689,29 @@ function LiveVtonCameraSession({
                   </View>
                 </View>
               ) : (
-                <View style={st.gestureLegendRow}>
-                  <View style={st.gestureLegendItem}>
-                    <Text style={st.gestureIcon}>✌️</Text>
-                    <View style={{ flex: 1 }}>
-                      <Text style={st.gestureLegendTitle}>Giơ 2 ngón</Text>
-                      <Text style={st.gestureLegendSub}>Chụp & chạy VTON luôn</Text>
+                <View style={{ gap: 8 }}>
+                  {!!liveHint && (
+                    <View style={st.liveHintRow}>
+                      <Text style={st.liveHintText} numberOfLines={1}>
+                        {liveHint}
+                      </Text>
                     </View>
-                  </View>
-                  <View style={st.gestureDivider} />
-                  <View style={st.gestureLegendItem}>
-                    <Text style={st.gestureIcon}>🖐️</Text>
-                    <View style={{ flex: 1 }}>
-                      <Text style={st.gestureLegendTitle}>Xòe 5 ngón</Text>
-                      <Text style={st.gestureLegendSub}>Đếm ngược 3 → 1 tạo dáng</Text>
+                  )}
+                  <View style={st.gestureLegendRow}>
+                    <View style={st.gestureLegendItem}>
+                      <Text style={st.gestureIcon}>✌️</Text>
+                      <View style={{ flex: 1 }}>
+                        <Text style={st.gestureLegendTitle}>Giơ 2 ngón</Text>
+                        <Text style={st.gestureLegendSub}>Chụp & chạy VTON luôn</Text>
+                      </View>
+                    </View>
+                    <View style={st.gestureDivider} />
+                    <View style={st.gestureLegendItem}>
+                      <Text style={st.gestureIcon}>🖐️</Text>
+                      <View style={{ flex: 1 }}>
+                        <Text style={st.gestureLegendTitle}>Xòe 5 ngón</Text>
+                        <Text style={st.gestureLegendSub}>Đếm ngược 3 → 1 tạo dáng</Text>
+                      </View>
                     </View>
                   </View>
                 </View>
@@ -1021,6 +1069,17 @@ const st = StyleSheet.create({
     backgroundColor: "rgba(255, 255, 255, 0.08)",
     borderWidth: 1,
     borderColor: "rgba(197, 168, 128, 0.32)",
+  },
+  liveHintRow: {
+    paddingBottom: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: "rgba(197, 168, 128, 0.22)",
+  },
+  liveHintText: {
+    fontFamily: "JakartaSemiBold",
+    fontSize: 11.5,
+    color: Colors.champagne,
+    textAlign: "center",
   },
   gestureLegendRow: {
     flexDirection: "row",

@@ -11,6 +11,8 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.google.mediapipe.framework.image.BitmapImageBuilder
+import com.google.mediapipe.tasks.components.containers.NormalizedLandmark
+import com.google.mediapipe.tasks.components.processors.ClassifierOptions
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.gesturerecognizer.GestureRecognizer
@@ -18,6 +20,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.hypot
 
 class HandGestureModule(
   private val reactContext: ReactApplicationContext,
@@ -56,13 +59,19 @@ class HandGestureModule(
           .build()
       }
 
+      val classifierOptions = ClassifierOptions.builder()
+        .setMaxResults(4)
+        .setScoreThreshold(0.20f)
+        .build()
+
       val options = GestureRecognizer.GestureRecognizerOptions.builder()
         .setBaseOptions(baseOptions)
         .setRunningMode(RunningMode.VIDEO)
         .setNumHands(2)
-        .setMinHandDetectionConfidence(0.5f)
-        .setMinHandPresenceConfidence(0.5f)
-        .setMinTrackingConfidence(0.5f)
+        .setMinHandDetectionConfidence(0.4f)
+        .setMinHandPresenceConfidence(0.4f)
+        .setMinTrackingConfidence(0.4f)
+        .setCannedGesturesClassifierOptions(classifierOptions)
         .build()
 
       GestureRecognizer.createFromOptions(reactContext, options).also {
@@ -145,9 +154,9 @@ class HandGestureModule(
         rawBitmap.copyPixelsFromBuffer(buffer)
 
         val rotationDeg = when (orientation) {
-          "right" -> 90f
+          "left" -> 90f
           "down" -> 180f
-          "left" -> 270f
+          "right" -> 270f
           else -> 0f
         }
 
@@ -160,6 +169,8 @@ class HandGestureModule(
         } else {
           rawBitmap
         }
+        val imgW = finalBitmap.width.toFloat()
+        val imgH = finalBitmap.height.toFloat()
 
         val activeRecognizer = ensureRecognizer()
         val nowMs = SystemClock.uptimeMillis()
@@ -197,11 +208,20 @@ class HandGestureModule(
           }
         }
 
+        val handLandmarks = result.landmarks()
+        if (bestTargetName != "Victory" || bestTargetScore < 0.65f) {
+          val geometricPalmScore = detectGeometricOpenPalm(handLandmarks, imgW, imgH)
+          if (geometricPalmScore > 0f && (bestTargetName != "Open_Palm" || geometricPalmScore > bestTargetScore)) {
+            bestTargetName = "Open_Palm"
+            bestTargetScore = geometricPalmScore
+          }
+        }
+
         val out = Arguments.createMap().apply {
           putBoolean("skipped", false)
           putString("gesture", bestTargetName ?: fallbackName)
           putDouble("score", (if (bestTargetName != null) bestTargetScore else fallbackScore).toDouble())
-          putInt("handCount", hands.size)
+          putInt("handCount", maxOf(hands.size, handLandmarks.size))
         }
         promise.resolve(out)
       } catch (e: Throwable) {
@@ -218,6 +238,51 @@ class HandGestureModule(
         busy.set(false)
       }
     }
+  }
+
+  private fun detectGeometricOpenPalm(
+    handsLandmarks: List<List<NormalizedLandmark>>,
+    imgW: Float,
+    imgH: Float,
+  ): Float {
+    for (hand in handsLandmarks) {
+      if (hand.size < 21) continue
+
+      fun dist(i: Int, j: Int): Float =
+        hypot((hand[i].x() - hand[j].x()) * imgW, (hand[i].y() - hand[j].y()) * imgH)
+
+      val palmSize = dist(0, 9)
+      if (palmSize < 1e-3f) continue
+
+      fun isFingerExtended(mcp: Int, pip: Int, dip: Int, tip: Int): Boolean {
+        if (dist(0, tip) <= dist(0, pip) * 1.15f) return false
+        if (dist(0, tip) <= dist(0, dip) * 1.04f) return false
+        if (dist(0, pip) <= dist(0, mcp) * 1.10f) return false
+        val v1x = (hand[pip].x() - hand[mcp].x()) * imgW
+        val v1y = (hand[pip].y() - hand[mcp].y()) * imgH
+        val v2x = (hand[tip].x() - hand[pip].x()) * imgW
+        val v2y = (hand[tip].y() - hand[pip].y()) * imgH
+        val l1 = hypot(v1x, v1y)
+        val l2 = hypot(v2x, v2y)
+        return l1 > 1e-3f && l2 > 1e-3f && ((v1x * v2x + v1y * v2y) / (l1 * l2)) > 0.65f
+      }
+
+      val fourFingersOpen =
+        isFingerExtended(5, 6, 7, 8) &&
+          isFingerExtended(9, 10, 11, 12) &&
+          isFingerExtended(13, 14, 15, 16) &&
+          isFingerExtended(17, 18, 19, 20)
+
+      val thumbOpen =
+        dist(4, 17) > dist(3, 17) * 1.05f &&
+          dist(4, 5) > palmSize * 0.42f &&
+          dist(0, 4) > dist(0, 2) * 1.15f
+
+      if (fourFingersOpen && thumbOpen) {
+        return 0.82f
+      }
+    }
+    return 0f
   }
 
   @ReactMethod

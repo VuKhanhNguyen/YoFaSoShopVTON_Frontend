@@ -951,7 +951,7 @@ export function ProductCrudStudio({
         .map((a) => a.colorName)
         .filter(Boolean)
         .join(", ");
-      const res = await api<{ description: string; highlights?: string[]; modelUsed?: string }>(
+      const res = await api<{ description: string }>(
         "/admin/ai/generate-description",
         "POST",
         {
@@ -963,19 +963,15 @@ export function ProductCrudStudio({
           pattern: form.pattern,
           colors: colorList,
           gender: form.gender,
+          styleHint: form.subtype ? labelFor(DEEPFASHION2_SUBTYPES, form.subtype) : "",
         }
       );
-      const highlightsText =
-        Array.isArray(res.highlights) && res.highlights.length > 0
-          ? "\n\nĐiểm nổi bật:\n" + res.highlights.map((h) => `• ${h}`).join("\n")
-          : "";
       setForm((prev) => ({
         ...prev,
-        description: `${res.description || ""}${highlightsText}`.trim(),
+        description: (res.description || "").trim(),
       }));
       toast.success({
-        title: "AI đã tạo mô tả sản phẩm",
-        detail: res.modelUsed ? `Model: ${res.modelUsed}` : undefined,
+        title: "Đã tạo mô tả chi tiết",
       });
     } catch (err) {
       toast.error({

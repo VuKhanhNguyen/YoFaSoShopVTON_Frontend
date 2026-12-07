@@ -1,18 +1,22 @@
 /**
  * Pure state machine & timing parameters for MediaPipe Hand Gesture VTON Camera.
- * - Score threshold: >= 0.75
- * - Hold-time / debounce: 700ms (0.6-0.8s) with 180ms single-frame flicker tolerance
+ * - Score thresholds: Victory >= 0.72, Open_Palm >= 0.50 (matches MediaPipe's Open_Palm confidence curve)
+ * - Hold-time / debounce: 600ms with 350ms flicker tolerance across dropped/dipping frames
  * - Victory (2 fingers ✌️): 1250ms (1.0-1.5s) "lower hand" delay so hand does not block chest/garment
  * - Open_Palm (5 fingers 🖐️): 3 -> 2 -> 1 countdown for full-body posing
  */
 
-export const GESTURE_SCORE_THRESHOLD = 0.75;
-export const GESTURE_HOLD_MS = 700;
-export const GESTURE_FLICKER_GRACE_MS = 180;
+export const GESTURE_SCORE_THRESHOLD = 0.72;
+export const GESTURE_HOLD_MS = 600;
+export const GESTURE_FLICKER_GRACE_MS = 350;
 export const VICTORY_LOWER_HAND_MS = 1250;
 export const PALM_COUNTDOWN_SECONDS = 3;
 
 export type TargetGesture = "Victory" | "Open_Palm";
+export const GESTURE_SCORE_THRESHOLDS: Record<TargetGesture, number> = {
+  Victory: 0.72,
+  Open_Palm: 0.5,
+};
 export type CaptureTrigger = "VICTORY" | "OPEN_PALM" | "MANUAL";
 export type GestureCameraPhase =
   | "IDLE"
@@ -45,9 +49,9 @@ export function stepGestureHold(
   nowMs: number
 ): { next: GestureHoldState; triggered: TargetGesture | null } {
   const validTarget =
+    isTargetGesture(rawGesture) &&
     Number.isFinite(score) &&
-    score >= GESTURE_SCORE_THRESHOLD &&
-    isTargetGesture(rawGesture)
+    score >= GESTURE_SCORE_THRESHOLDS[rawGesture]
       ? rawGesture
       : null;
 
