@@ -277,7 +277,7 @@ export async function addOneToCart(variantId: string): Promise<{ quantity: numbe
   const existing = Array.isArray(rows) ? rows.find((r) => String(r.variantId) === String(variantId)) : undefined;
   const currentQty = Number(existing?.quantity || 0);
   const knownStock = existing?.stock !== undefined && existing?.stock !== null ? Number(existing.stock) : undefined;
-  const maxQty = knownStock !== undefined ? Math.min(99, Math.max(0, knownStock)) : 99;
+  const maxQty = knownStock !== undefined ? Math.min(9999, Math.max(0, knownStock)) : 9999;
   if (knownStock !== undefined && (maxQty <= 0 || currentQty >= maxQty)) {
     throw new ApiError(
       maxQty <= 0

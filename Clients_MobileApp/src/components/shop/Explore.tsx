@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useState } from "react";
 import {
+  ActivityIndicator,
   Image,
   Pressable,
   RefreshControl,
@@ -9,13 +10,14 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import Animated, { FadeIn, useReducedMotion } from "react-native-reanimated";
 import { api } from "@/lib/api";
-import type { Page, Product } from "@/lib/models";
+import { useSession } from "@/lib/session";
+import type { Page, Product, Row } from "@/lib/models";
 import { Colors, Radii, Shadows } from "@/constants/theme";
-import { EditorialImages, formatVND, VOUCHERS_MOCK } from "@/lib/catalog-data";
+import { EditorialImages, formatVND } from "@/lib/catalog-data";
 import { ShopHeader } from "./ShopHeader";
 import { ProductCard, mapApiProduct, type UnifiedProduct } from "./ProductCard";
 import { AnimatedToast, ScalePressable, SlidingTabs } from "./MotionPrimitives";
@@ -26,27 +28,116 @@ const EDITORIAL_GENDER_TABS = [
   { id: "NAM" as const, label: "👔 Thời trang Nam" },
 ];
 
+type VoucherCategory = "ALL" | "NEW" | "SHIPPING" | "VTON" | "VIP";
+
+interface ExplorePromo {
+  code: string;
+  name: string;
+  type: string;
+  value: number;
+  minimumTotal: number;
+  expiresAt: string;
+  usedPercent: number;
+  collected: boolean;
+  used: boolean;
+  isOrderProcessing: boolean;
+  audience: string;
+  category: Exclude<VoucherCategory, "ALL">;
+  tag: string;
+}
+
+function formatPromoDate(raw: unknown): string {
+  if (!raw) return "—";
+  const m = String(raw).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : String(raw);
+}
+
+function mapApiPromotion(r: Row): ExplorePromo {
+  const code = String(r.code || "");
+  const type = String(r.type || "TIEN_MAT_TRUC_TIEP");
+  const audience = String(r.audience || "PUBLIC");
+  const quantity = Number(r.quantity ?? 0);
+  const usedCount = Number(r.usedCount ?? 0);
+  const usedPercent =
+    r.usedPercent !== undefined && r.usedPercent !== null
+      ? Number(r.usedPercent)
+      : quantity > 0
+      ? Math.min(100, Math.round((usedCount / quantity) * 100))
+      : 0;
+
+  let category: Exclude<VoucherCategory, "ALL"> = "NEW";
+  let tag = "Ưu đãi hot";
+  if (type === "MIEN_PHI_VAN_CHUYEN") {
+    category = "SHIPPING";
+    tag = "Freeship";
+  } else if (audience === "VTON" || code.toUpperCase().includes("VTON")) {
+    category = "VTON";
+    tag = "Đặc quyền VTON";
+  } else if (audience === "VIP" || audience === "BIRTHDAY") {
+    category = "VIP";
+    tag = audience === "BIRTHDAY" ? "Sinh nhật" : "Hội viên VIP";
+  } else if (audience === "FIRST_ORDER") {
+    category = "NEW";
+    tag = "Đơn đầu tiên";
+  }
+
+  return {
+    code,
+    name: String(r.name || code),
+    type,
+    value: Number(r.value ?? 0),
+    minimumTotal: Number(r.minimumTotal ?? 0),
+    expiresAt: formatPromoDate(r.expiresAt),
+    usedPercent,
+    collected: Boolean(r.collected),
+    used: Boolean(r.used),
+    isOrderProcessing: Boolean(r.isOrderProcessing),
+    audience,
+    category,
+    tag,
+  };
+}
+
 export const Explore = memo(function Explore() {
   const reducedMotion = useReducedMotion();
+  const { user } = useSession();
   // Quick Search input in Explore header
   const [q, setQ] = useState("");
-
-  // Stylist AI interactive body shape
-  const [selectedBodyShape, setSelectedBodyShape] = useState("Đồng hồ cát");
 
   // Editorial tab: Women vs Men
   const [editorialTab, setEditorialTab] = useState<"NU" | "NAM">("NU");
 
-  // Voucher programs collection state (Requirement 3)
-  const [voucherCategory, setVoucherCategory] = useState<"ALL" | "NEW" | "SHIPPING" | "VTON" | "VIP">("ALL");
-  const [collectedCodes, setCollectedCodes] = useState<string[]>(["YOFASO15"]);
+  // Voucher programs collection state (backed by real /promotions & /promotions/{code}/collect)
+  const [voucherCategory, setVoucherCategory] = useState<VoucherCategory>("ALL");
+  const [promotions, setPromotions] = useState<ExplorePromo[]>([]);
+  const [promosLoading, setPromosLoading] = useState(true);
+  const [collectingCode, setCollectingCode] = useState<string | null>(null);
   const [exploreToast, setExploreToast] = useState("");
 
-  const handleCollectVoucher = (code: string) => {
-    if (collectedCodes.includes(code)) return;
-    setCollectedCodes((prev) => [...prev, code]);
-    setExploreToast(`Đã thu thập mã ${code} vào Kho Voucher của bạn!`);
-    setTimeout(() => setExploreToast(""), 2200);
+  const showExploreToast = useCallback((msg: string) => {
+    setExploreToast(msg);
+    setTimeout(() => setExploreToast(""), 2400);
+  }, []);
+
+  const handleCollectVoucher = async (promo: ExplorePromo) => {
+    if (promo.used || promo.collected || collectingCode === promo.code) return;
+    if (!user) {
+      showExploreToast("Vui lòng đăng nhập để lưu mã ưu đãi vào ví.");
+      router.push("/auth");
+      return;
+    }
+    setCollectingCode(promo.code);
+    try {
+      await api(`/promotions/${encodeURIComponent(promo.code)}/collect`, "POST");
+      setPromotions((prev) =>
+        prev.map((item) => (item.code === promo.code ? { ...item, collected: true } : item)),
+      );
+      showExploreToast(`Đã lưu mã ${promo.code} vào Kho Voucher của bạn!`);
+    } catch (err) {
+      showExploreToast(err instanceof Error ? err.message : "Không thể lưu mã ưu đãi lúc này.");
+    } finally {
+      setCollectingCode(null);
+    }
   };
 
   // Explore featured data lists
@@ -57,14 +148,15 @@ export const Explore = memo(function Explore() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  // Fetch Explore data from Catalog API
+  // Fetch Explore data from Catalog & Promotions APIs
   const fetchExploreData = useCallback(async () => {
     try {
-      const [newestRes, womenRes, menRes, bestSellerRes] = await Promise.allSettled([
+      const [newestRes, womenRes, menRes, bestSellerRes, promosRes] = await Promise.allSettled([
         api<Page<Product>>("/catalog/products?sort=newest&limit=6"),
         api<Page<Product>>("/catalog/products?gender=NU&limit=3"),
         api<Page<Product>>("/catalog/products?gender=NAM&limit=3"),
         api<Page<Product>>("/catalog/products?sort=best_selling&limit=4"),
+        api<Row[]>("/promotions?channel=ONLINE"),
       ]);
 
       if (newestRes.status === "fulfilled" && newestRes.value?.items) {
@@ -79,17 +171,32 @@ export const Explore = memo(function Explore() {
       if (bestSellerRes.status === "fulfilled" && bestSellerRes.value?.items) {
         setBestSellerItems(bestSellerRes.value.items.map((p, i) => mapApiProduct(p, i)));
       }
+      if (promosRes.status === "fulfilled" && Array.isArray(promosRes.value)) {
+        setPromotions(promosRes.value.map(mapApiPromotion));
+      }
     } catch {
       // Retain existing items if any network interruption occurs
     } finally {
       setLoading(false);
+      setPromosLoading(false);
       setRefreshing(false);
     }
   }, []);
 
   useEffect(() => {
     fetchExploreData();
-  }, [fetchExploreData]);
+  }, [fetchExploreData, user?.userId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void api<Row[]>("/promotions?channel=ONLINE")
+        .then((rows) => {
+          if (Array.isArray(rows)) setPromotions(rows.map(mapApiPromotion));
+        })
+        .catch(() => {})
+        .finally(() => setPromosLoading(false));
+    }, []),
+  );
 
   const handleRefresh = () => {
     setRefreshing(true);
@@ -208,54 +315,45 @@ export const Explore = memo(function Explore() {
           </View>
         </View>
 
-        {/* Stylist AI Banner Card */}
-        <View style={st.stylistCard}>
+        {/* AI VTON Unlock Offer Banner (matches backend VTON100 & Combo -5% rules) */}
+        <ScalePressable
+          activeScale={0.98}
+          accessibilityRole="button"
+          accessibilityLabel="Thử đồ AI VTON để mở khóa voucher VTON100 và Combo -5%"
+          onPress={() =>
+            router.push({
+              pathname: "/try-on",
+              params: {
+                productId: newestItems[0]?.id,
+                category: "upper_body",
+              },
+            })
+          }
+          style={st.stylistCard}
+        >
           <View style={st.stylistTopRow}>
             <View style={st.stylistTitleRow}>
               <View style={st.stylistIconCircle}>
                 <Ionicons name="sparkles" size={14} color={Colors.champagneDeep} />
               </View>
               <Text numberOfLines={1} style={st.stylistCardTitle}>
-                Stylist AI & Nhận Voucher 100K
+                Thử đồ AI VTON & Nhận ưu đãi
               </Text>
             </View>
 
-            <ScalePressable
-              onPress={() => router.push("/(shop)/account" as any)}
-              style={st.activateProfilePill}
-            >
-              <Text style={st.activateProfileText}>Kích hoạt</Text>
+            <View style={st.activateProfilePill}>
+              <Text style={st.activateProfileText}>Thử đồ ngay</Text>
               <Ionicons name="chevron-forward" size={12} color={Colors.champagneDeep} />
-            </ScalePressable>
+            </View>
           </View>
 
           <Text style={st.stylistCardSubtitle}>
-            Chọn dáng người để AI may đo trang phục & nhận mã ưu đãi cá nhân hóa:
+            Hoàn tất 1 phiên thử đồ AI VTON để mở khóa voucher{" "}
+            <Text style={{ fontFamily: "JakartaSemiBold", color: Colors.primary }}>VTON100 (-100K)</Text>{" "}
+            & ưu đãi{" "}
+            <Text style={{ fontFamily: "JakartaSemiBold", color: Colors.primary }}>Combo VTON -5%</Text>.
           </Text>
-
-          <View style={st.bodyTypeRow}>
-            {["Đồng hồ cát", "Quả lê", "Thước kẻ", "Tam giác"].map((shape) => {
-              const active = selectedBodyShape === shape;
-              return (
-                <ScalePressable
-                  key={shape}
-                  activeScale={0.94}
-                  onPress={() => setSelectedBodyShape(shape)}
-                  style={[st.bodyTypePill, active && st.bodyTypePillActive]}
-                >
-                  <Text
-                    style={[
-                      st.bodyTypePillText,
-                      active && st.bodyTypePillTextActive,
-                    ]}
-                  >
-                    {shape}
-                  </Text>
-                </ScalePressable>
-              );
-            })}
-          </View>
-        </View>
+        </ScalePressable>
 
         {/* TRẠM THU THẬP VOUCHER & ƯU ĐÃI (Chương trình thu thập voucher đa năng) */}
         <View style={st.voucherSection}>
@@ -299,63 +397,98 @@ export const Explore = memo(function Explore() {
             })}
           </ScrollView>
 
-          {/* Voucher Carousel */}
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={st.voucherScroll}
-          >
-            {VOUCHERS_MOCK
-              .filter((v) => voucherCategory === "ALL" || v.category === voucherCategory)
-              .map((v) => {
-                const isCollected = collectedCodes.includes(v.maPhieuGiamGia);
-                const isShipping = v.loaiGiamGia === "MIEN_PHI_VAN_CHUYEN";
-                const isPercent = v.loaiGiamGia === "PHAN_TRAM";
+          {/* Voucher Carousel (real DB promotions from GET /api/v1/promotions) */}
+          {(() => {
+            const visiblePromos = promotions.filter(
+              (v) => voucherCategory === "ALL" || v.category === voucherCategory,
+            );
+            if (promosLoading && promotions.length === 0) {
+              return (
+                <View style={{ paddingVertical: 18, alignItems: "center" }}>
+                  <ActivityIndicator size="small" color={Colors.champagneDeep} />
+                </View>
+              );
+            }
+            if (visiblePromos.length === 0) {
+              return (
+                <Text style={[st.exploreSectionSub, { paddingVertical: 8 }]}>
+                  Chưa có mã khuyến mãi đang diễn ra trong nhóm này.
+                </Text>
+              );
+            }
+            return (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={st.voucherScroll}
+              >
+                {visiblePromos.map((v) => {
+                  const isUsed = v.used && !v.isOrderProcessing;
+                  const isProcessing = v.used && v.isOrderProcessing;
+                  const isCollected = v.collected;
+                  const isCollecting = collectingCode === v.code;
+                  const isShipping = v.type === "MIEN_PHI_VAN_CHUYEN";
+                  const isPercent = v.type === "PHAN_TRAM";
 
-                const discountLabel = isShipping
-                  ? "Miễn Phí VC"
-                  : isPercent
-                  ? `Giảm ${v.giaTriGiam}%`
-                  : `Giảm ${formatVND(v.giaTriGiam)}`;
+                  const discountLabel = isShipping
+                    ? "Miễn Phí VC"
+                    : isPercent
+                    ? `Giảm ${v.value}%`
+                    : `Giảm ${formatVND(v.value)}`;
 
-                return (
-                  <View key={v.maKhuyenMai} style={st.voucherCard}>
-                    <View style={st.voucherLeft}>
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-                        <Text style={st.voucherDiscount}>{discountLabel}</Text>
-                        <View style={st.voucherTagPill}>
-                          <Text style={st.voucherTagText}>{v.tag}</Text>
+                  const btnLabel = isUsed
+                    ? "Đã dùng"
+                    : isProcessing
+                    ? "Đang dùng"
+                    : isCollected
+                    ? "Đã lưu ✓"
+                    : isCollecting
+                    ? "..."
+                    : "Lưu mã";
+                  const btnDone = isUsed || isProcessing || isCollected;
+
+                  return (
+                    <View key={v.code} style={st.voucherCard}>
+                      <View style={st.voucherLeft}>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                          <Text style={st.voucherDiscount}>{discountLabel}</Text>
+                          <View style={st.voucherTagPill}>
+                            <Text style={st.voucherTagText}>{v.tag}</Text>
+                          </View>
                         </View>
-                      </View>
-                      <Text style={st.voucherTitle} numberOfLines={1}>{v.tenChuongTrinh}</Text>
-                      <Text style={st.voucherCond}>
-                        Đơn từ {formatVND(v.giaTriDonHangToiThieu)} · HSD: {v.ngayKetThuc}
-                      </Text>
-                    </View>
-                    <View style={st.voucherDivider} />
-                    <View style={st.voucherRight}>
-                      <Text style={st.voucherCodeText}>{v.maPhieuGiamGia}</Text>
-                      <ScalePressable
-                        activeScale={0.92}
-                        onPress={() => handleCollectVoucher(v.maPhieuGiamGia)}
-                        style={[st.collectBtn, isCollected && st.collectBtnDone]}
-                      >
-                        <Text style={[st.collectBtnText, isCollected && st.collectBtnTextDone]}>
-                          {isCollected ? "Đã lưu ✓" : "Lưu mã"}
+                        <Text style={st.voucherTitle} numberOfLines={1}>{v.name}</Text>
+                        <Text style={st.voucherCond}>
+                          {v.minimumTotal > 0 ? `Đơn từ ${formatVND(v.minimumTotal)}` : "Mọi đơn hàng"} · HSD: {v.expiresAt}
                         </Text>
-                      </ScalePressable>
+                        <Text style={st.voucherCond}>Đã dùng {v.usedPercent}%</Text>
+                      </View>
+                      <View style={st.voucherDivider} />
+                      <View style={st.voucherRight}>
+                        <Text style={st.voucherCodeText}>{v.code}</Text>
+                        <ScalePressable
+                          activeScale={0.92}
+                          disabled={btnDone || isCollecting}
+                          onPress={() => void handleCollectVoucher(v)}
+                          style={[st.collectBtn, btnDone && st.collectBtnDone]}
+                        >
+                          <Text style={[st.collectBtnText, btnDone && st.collectBtnTextDone]}>
+                            {btnLabel}
+                          </Text>
+                        </ScalePressable>
+                      </View>
                     </View>
-                  </View>
-                );
-              })}
-          </ScrollView>
+                  );
+                })}
+              </ScrollView>
+            );
+          })()}
 
           {/* Special Campaign Info Banner */}
           <View style={st.voucherCampaignBanner}>
             <Ionicons name="sparkles" size={16} color={Colors.champagneDeep} />
             <Text style={st.voucherCampaignText}>
               <Text style={{ fontFamily: "JakartaSemiBold" }}>Đặc quyền AI VTON: </Text>
-              Tạo hồ sơ dáng người lần đầu nhận ngay Voucher 100K (VTON100) tự động lưu vào ví.
+              Hoàn tất 1 phiên thử đồ AI VTON để mở khóa Voucher 100K (VTON100) & ưu đãi Combo VTON -5%.
             </Text>
           </View>
         </View>
@@ -787,35 +920,7 @@ const st = StyleSheet.create({
     fontFamily: "Jakarta",
     color: Colors.textSecondary,
     marginTop: 8,
-    marginBottom: 10,
-    lineHeight: 16,
-  },
-  bodyTypeRow: {
-    flexDirection: "row",
-    gap: 6,
-  },
-  bodyTypePill: {
-    flex: 1,
-    paddingVertical: 7,
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.borderHairline,
-    borderRadius: Radii.md,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  bodyTypePillActive: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primary,
-  },
-  bodyTypePillText: {
-    fontSize: 10.5,
-    fontFamily: "Jakarta",
-    color: Colors.textSecondary,
-  },
-  bodyTypePillTextActive: {
-    color: "#FFFFFF",
-    fontFamily: "JakartaSemiBold",
+    lineHeight: 16.5,
   },
 
   // VOUCHERS

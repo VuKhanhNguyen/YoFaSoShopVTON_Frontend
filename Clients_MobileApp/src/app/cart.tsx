@@ -1,6 +1,9 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
+  InputAccessoryView,
+  Keyboard,
+  KeyboardAvoidingView,
   Platform,
   Pressable,
   RefreshControl,
@@ -41,6 +44,8 @@ import { ListCardSkeleton, SmartImage } from "@/components/shop/Skeleton";
 
 const SWIPE_DELETE_WIDTH = 86;
 const SWIPE_MAX_OVERSHOOT = 114;
+const MAX_CART_QTY = 9999;
+const QTY_KEYBOARD_ACCESSORY_ID = "yofaso-cart-qty-done";
 
 interface SwipeableCartRowProps {
   itemId: string;
@@ -267,6 +272,9 @@ export default function CartScreen() {
   const [busyIds, setBusyIds] = useState<Record<string, boolean>>({});
   const [openSwipeId, setOpenSwipeId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [qtyDrafts, setQtyDrafts] = useState<Record<string, string>>({});
+  const qtyDraftsRef = useRef<Record<string, string>>({});
+  const [focusedQtyId, setFocusedQtyId] = useState<string | null>(null);
 
   const handleSwipeStart = useCallback((id: string) => {
     setOpenSwipeId((curr) => (curr && curr !== id ? null : curr));
@@ -414,7 +422,7 @@ export default function CartScreen() {
   const hasSelectedStockIssue = useMemo(
     () =>
       selectedItems.some((i) => {
-        const maxQty = Math.min(99, Math.max(0, i.stock));
+        const maxQty = Math.min(MAX_CART_QTY, Math.max(0, i.stock));
         return i.unavailable || maxQty <= 0 || i.quantity > maxQty;
       }),
     [selectedItems],
@@ -493,7 +501,7 @@ export default function CartScreen() {
   const updateQuantity = async (item: LocalCartItem, requestedQty: number) => {
     const { variantId } = item;
     if (busyIds[variantId]) return;
-    const maxQty = Math.min(99, Math.max(0, item.stock));
+    const maxQty = Math.min(MAX_CART_QTY, Math.max(0, item.stock));
 
     if (requestedQty < 1) {
       setBusyIds((prev) => ({ ...prev, [variantId]: true }));
@@ -564,7 +572,71 @@ export default function CartScreen() {
     }
   };
 
+  const clearQtyDraft = useCallback((variantId: string) => {
+    if (qtyDraftsRef.current[variantId] === undefined) return;
+    delete qtyDraftsRef.current[variantId];
+    setQtyDrafts((prev) => {
+      if (prev[variantId] === undefined) return prev;
+      const next = { ...prev };
+      delete next[variantId];
+      return next;
+    });
+    setFocusedQtyId((curr) => (curr === variantId ? null : curr));
+  }, []);
+
+  const handleQtyFocus = useCallback(
+    (item: LocalCartItem) => {
+      if (openSwipeId) setOpenSwipeId(null);
+      const initial = String(item.quantity);
+      qtyDraftsRef.current[item.variantId] = initial;
+      setQtyDrafts((prev) => ({ ...prev, [item.variantId]: initial }));
+      setFocusedQtyId(item.variantId);
+    },
+    [openSwipeId],
+  );
+
+  const handleQtyChange = useCallback((variantId: string, raw: string) => {
+    const digitsOnly = raw.replace(/\D/g, "").slice(0, 4);
+    qtyDraftsRef.current[variantId] = digitsOnly;
+    setQtyDrafts((prev) => ({ ...prev, [variantId]: digitsOnly }));
+  }, []);
+
+  const commitQtyDraft = (item: LocalCartItem): boolean => {
+    const raw = qtyDraftsRef.current[item.variantId];
+    if (raw === undefined) return false;
+    clearQtyDraft(item.variantId);
+
+    const trimmed = raw.trim();
+    if (!trimmed) return false;
+
+    const parsed = parseInt(trimmed, 10);
+    if (!Number.isFinite(parsed)) return false;
+
+    if (parsed < 1) {
+      showToast("Số lượng tối thiểu là 1 (nhấn − hoặc vuốt trái để xóa).", "info", 2400);
+      return false;
+    }
+
+    if (parsed === item.quantity) return false;
+    void updateQuantity(item, parsed);
+    return true;
+  };
+
+  const handleStepQuantity = (item: LocalCartItem, nextQty: number) => {
+    clearQtyDraft(item.variantId);
+    Keyboard.dismiss();
+    void updateQuantity(item, nextQty);
+  };
+
   const handleCheckout = () => {
+    const pendingVariantId = Object.keys(qtyDraftsRef.current)[0];
+    if (pendingVariantId) {
+      const pendingItem = cartItems.find((i) => i.variantId === pendingVariantId);
+      Keyboard.dismiss();
+      if (pendingItem && commitQtyDraft(pendingItem)) {
+        return;
+      }
+    }
     if (selectedItems.length === 0) {
       showToast("Vui lòng chọn ít nhất 1 sản phẩm để thanh toán", "warning", 2000);
       return;
@@ -621,9 +693,16 @@ export default function CartScreen() {
           />
         </ScrollView>
       ) : (
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          keyboardVerticalOffset={Platform.OS === "ios" ? 88 : 0}
+        >
         <ScrollView
           showsVerticalScrollIndicator={false}
           contentContainerStyle={st.scrollContent}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           onScrollBeginDrag={() => {
             if (openSwipeId) setOpenSwipeId(null);
           }}
@@ -660,7 +739,7 @@ export default function CartScreen() {
           {/* Cart Items List */}
           <View style={st.itemsList}>
             {cartItems.map((item) => {
-              const maxQty = Math.min(99, Math.max(0, item.stock));
+              const maxQty = Math.min(MAX_CART_QTY, Math.max(0, item.stock));
               const outOfStock = item.stock <= 0 || item.unavailable;
               const exceedsStock = !outOfStock && item.quantity > maxQty;
               const atMaxStock = !outOfStock && item.quantity >= maxQty;
@@ -669,6 +748,8 @@ export default function CartScreen() {
               const checked = !outOfStock && selectedSet.has(item.variantId);
               const isComboItem = comboVariantSet.has(item.variantId);
               const nextMinusQty = item.quantity > maxQty ? maxQty : item.quantity - 1;
+              const qtyValue = qtyDrafts[item.variantId] ?? String(item.quantity);
+              const isQtyFocused = focusedQtyId === item.variantId;
               return (
               <SwipeableCartRow
                 key={item.variantId}
@@ -744,15 +825,23 @@ export default function CartScreen() {
                     )}
                   </View>
                   <View style={st.itemBottomRow}>
-                    <Text style={st.itemPrice}>{formatVND(item.unitPrice)}</Text>
-                    {/* Stepper */}
-                    <View style={st.stepperContainer}>
+                    <Text numberOfLines={1} style={st.itemPrice}>
+                      {formatVND(item.unitPrice)}
+                    </Text>
+                    {/* Stepper with direct keyboard quantity input */}
+                    <View
+                      style={[
+                        st.stepperContainer,
+                        isQtyFocused && st.stepperContainerFocused,
+                      ]}
+                    >
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel="Giảm số lượng"
                         accessibilityState={{ disabled: isBusy }}
                         disabled={isBusy}
-                        onPress={() => void updateQuantity(item, nextMinusQty)}
+                        hitSlop={6}
+                        onPress={() => handleStepQuantity(item, nextMinusQty)}
                         style={[st.stepBtn, isBusy && { opacity: 0.35 }]}
                       >
                         <Ionicons
@@ -761,13 +850,36 @@ export default function CartScreen() {
                           color={isBusy ? Colors.textMuted : Colors.primary}
                         />
                       </Pressable>
-                      <Text style={st.stepQtyText}>{item.quantity}</Text>
+                      <TextInput
+                        value={qtyValue}
+                        onFocus={() => handleQtyFocus(item)}
+                        onChangeText={(text) => handleQtyChange(item.variantId, text)}
+                        onBlur={() => commitQtyDraft(item)}
+                        onSubmitEditing={() => commitQtyDraft(item)}
+                        editable={!outOfStock && !isBusy}
+                        keyboardType={Platform.OS === "web" ? "numeric" : "number-pad"}
+                        inputMode="numeric"
+                        returnKeyType="done"
+                        selectTextOnFocus
+                        maxLength={4}
+                        inputAccessoryViewID={
+                          Platform.OS === "ios" ? QTY_KEYBOARD_ACCESSORY_ID : undefined
+                        }
+                        accessibilityLabel={`Số lượng ${item.name}`}
+                        accessibilityHint={`Nhập số lượng từ 1 đến ${maxQty}`}
+                        style={[
+                          st.stepQtyInput,
+                          isQtyFocused && st.stepQtyInputFocused,
+                          (outOfStock || isBusy) && { opacity: 0.45 },
+                        ]}
+                      />
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel="Tăng số lượng"
                         accessibilityState={{ disabled: plusDisabled }}
                         disabled={plusDisabled}
-                        onPress={() => void updateQuantity(item, item.quantity + 1)}
+                        hitSlop={6}
+                        onPress={() => handleStepQuantity(item, item.quantity + 1)}
                         style={[st.stepBtn, plusDisabled && { opacity: 0.35 }]}
                       >
                         <Ionicons
@@ -986,6 +1098,7 @@ export default function CartScreen() {
             </Pressable>
           </View>
         </ScrollView>
+        </KeyboardAvoidingView>
       )}
 
       {/* Floating Bottom Order Bar */}
@@ -1212,6 +1325,23 @@ export default function CartScreen() {
           })()}
         </View>
       </Sheet>
+
+      {/* iOS numeric keypad "Xong" accessory bar */}
+      {Platform.OS === "ios" && (
+        <InputAccessoryView nativeID={QTY_KEYBOARD_ACCESSORY_ID}>
+          <View style={st.keyboardAccessoryBar}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Hoàn tất nhập số lượng"
+              onPress={() => Keyboard.dismiss()}
+              hitSlop={8}
+              style={st.keyboardAccessoryBtn}
+            >
+              <Text style={st.keyboardAccessoryBtnText}>Xong</Text>
+            </Pressable>
+          </View>
+        </InputAccessoryView>
+      )}
 
       {/* Toast Feedback */}
       <AnimatedToast message={toast.message} tone={toast.tone} offset={96} />
@@ -1449,8 +1579,10 @@ const st = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 8,
   },
   itemPrice: {
+    flexShrink: 1,
     fontSize: 14,
     fontFamily: "Mono",
     color: Colors.primary,
@@ -1461,20 +1593,54 @@ const st = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.borderHairline,
     borderRadius: Radii.full,
-    paddingHorizontal: 4,
+    backgroundColor: Colors.surface,
+    paddingHorizontal: 3,
     paddingVertical: 2,
   },
+  stepperContainerFocused: {
+    borderColor: Colors.champagneDeep,
+  },
   stepBtn: {
-    width: 26,
-    height: 26,
+    width: 28,
+    height: 28,
     alignItems: "center",
     justifyContent: "center",
   },
-  stepQtyText: {
+  stepQtyInput: {
+    minWidth: 38,
+    maxWidth: 56,
+    height: 26,
     fontSize: 13,
     fontFamily: "Mono",
     color: Colors.primary,
-    paddingHorizontal: 6,
+    textAlign: "center",
+    backgroundColor: Colors.surfaceMuted,
+    borderRadius: Radii.sm,
+    paddingHorizontal: 4,
+    paddingVertical: 0,
+    includeFontPadding: false,
+  },
+  stepQtyInputFocused: {
+    backgroundColor: Colors.champagneSubtle,
+  },
+  keyboardAccessoryBar: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    alignItems: "center",
+    backgroundColor: Colors.surface,
+    borderTopWidth: 1,
+    borderTopColor: Colors.borderHairline,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+  },
+  keyboardAccessoryBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+  },
+  keyboardAccessoryBtnText: {
+    fontSize: 14,
+    fontFamily: "JakartaSemiBold",
+    color: Colors.champagneDeep,
   },
   voucherCard: {
     flexDirection: "row",

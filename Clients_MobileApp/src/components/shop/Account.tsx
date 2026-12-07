@@ -25,7 +25,6 @@ import {
   formatVND,
   getMembershipProgress,
   getMembershipVisual,
-  getUserVouchers,
 } from "@/lib/catalog-data";
 import { ShopHeader } from "@/components/shop/ShopHeader";
 import { Sheet } from "@/components/shop/ui";
@@ -36,9 +35,37 @@ import {
   SlidingTabs,
 } from "@/components/shop/MotionPrimitives";
 
+interface ApiWalletVoucher {
+  code: string;
+  name: string;
+  type: string;
+  value: number;
+  minimumTotal: number;
+  maxDiscount: number | null;
+  quantity: number;
+  usedCount: number;
+  usedPercent: number;
+  startsAt: string;
+  expiresAt: string;
+  status: string;
+  collected: boolean;
+  used: boolean;
+  usedOrderId: string | null;
+  isOrderProcessing: boolean;
+  eligible: boolean;
+  ineligibleReason: string | null;
+}
+
+function formatPromoDate(raw: unknown): string {
+  if (!raw) return "—";
+  const m = String(raw).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : String(raw);
+}
+
 export const Account = memo(function Account() {
   const { user, setUser, signOut } = useSession();
   const ordersState = useResource<Row[]>(user ? "/orders" : null);
+  const promotionsState = useResource<Row[]>(user ? "/promotions?channel=ONLINE" : null);
 
   const [toast, setToast] = useState("");
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
@@ -59,16 +86,18 @@ export const Account = memo(function Account() {
   const [loadingHistory, setLoadingHistory] = useState(false);
 
   const { reloadIfStale: reloadOrdersIfStale } = ordersState;
+  const { reloadIfStale: reloadPromotionsIfStale, reload: reloadPromotions } = promotionsState;
   useFocusEffect(
     useCallback(() => {
       if (!user) return;
       reloadOrdersIfStale(15000);
+      reloadPromotionsIfStale(15000);
       void api<User>("/me", "GET")
         .then((fresh) => {
           if (fresh?.userId) setUser(fresh);
         })
         .catch(() => {});
-    }, [user?.userId, setUser, reloadOrdersIfStale]),
+    }, [user?.userId, setUser, reloadOrdersIfStale, reloadPromotionsIfStale]),
   );
 
   const openLoyaltyHistory = useCallback(async () => {
@@ -87,26 +116,58 @@ export const Account = memo(function Account() {
 
   const orders = useMemo(() => ordersState.data || [], [ordersState.data]);
 
-  const userVouchers = useMemo(
-    () => getUserVouchers(user?.userId || "ND00000002", orders),
-    [user?.userId, orders]
-  );
+  const userVouchers: ApiWalletVoucher[] = useMemo(() => {
+    const raw = promotionsState.data || [];
+    return raw
+      .filter((r: any) => Boolean(r.collected) || Boolean(r.used))
+      .map((r: any) => {
+        const quantity = Number(r.quantity ?? 0);
+        const usedCount = Number(r.usedCount ?? 0);
+        const usedPercent =
+          r.usedPercent !== undefined && r.usedPercent !== null
+            ? Number(r.usedPercent)
+            : quantity > 0
+            ? Math.min(100, Math.round((usedCount / quantity) * 100))
+            : 0;
+        return {
+          code: String(r.code || ""),
+          name: String(r.name || r.code || "Mã khuyến mãi"),
+          type: String(r.type || "TIEN_MAT_TRUC_TIEP"),
+          value: Number(r.value ?? 0),
+          minimumTotal: Number(r.minimumTotal ?? 0),
+          maxDiscount: r.maxDiscount !== undefined && r.maxDiscount !== null ? Number(r.maxDiscount) : null,
+          quantity,
+          usedCount,
+          usedPercent,
+          startsAt: formatPromoDate(r.startsAt),
+          expiresAt: formatPromoDate(r.expiresAt),
+          status: String(r.status || "DANG_DIEN_RA"),
+          collected: Boolean(r.collected),
+          used: Boolean(r.used),
+          usedOrderId: r.usedOrderId ? String(r.usedOrderId) : null,
+          isOrderProcessing: Boolean(r.isOrderProcessing),
+          eligible: r.eligible !== false,
+          ineligibleReason: r.ineligibleReason ? String(r.ineligibleReason) : null,
+        };
+      });
+  }, [promotionsState.data]);
 
   const readyVouchers = useMemo(
     () =>
       userVouchers.filter(
         (v) =>
-          v.walletStatus === "CHUA_DUNG" &&
+          !v.used &&
           !v.isOrderProcessing &&
-          !v.maDonHangDaDung &&
-          v.trangThai === "DANG_DIEN_RA"
+          v.eligible &&
+          v.status === "DANG_DIEN_RA" &&
+          v.usedPercent < 100,
       ),
-    [userVouchers]
+    [userVouchers],
   );
 
   const usedVouchers = useMemo(
-    () => userVouchers.filter((v) => v.walletStatus === "DA_DUNG"),
-    [userVouchers]
+    () => userVouchers.filter((v) => v.used && !v.isOrderProcessing),
+    [userVouchers],
   );
 
   const displayedVouchers = useMemo(() => {
@@ -473,8 +534,14 @@ export const Account = memo(function Account() {
                   {
                     icon: "ticket-outline" as const,
                     title: "Kho Voucher & Mã Khuyến Mãi",
-                    sub: "Mã ưu đãi thành viên sẵn sàng áp dụng",
-                    action: () => setVoucherSheetOpen(true),
+                    sub:
+                      readyVouchers.length > 0
+                        ? `${readyVouchers.length} mã ưu đãi sẵn sàng áp dụng`
+                        : "Mã ưu đãi thành viên đã thu thập trong ví",
+                    action: () => {
+                      setVoucherSheetOpen(true);
+                      reloadPromotions();
+                    },
                   },
                   {
                     icon: "sparkles-outline" as const,
@@ -699,149 +766,192 @@ export const Account = memo(function Account() {
           contentContainerStyle={st.voucherSheetList}
           nestedScrollEnabled={true}
         >
-          {displayedVouchers.map((v) => {
-            const isUsed = v.walletStatus === "DA_DUNG";
-            const isProcessing = !!v.isOrderProcessing || (v.walletStatus === "CHUA_DUNG" && !!v.maDonHangDaDung);
-            const isPaused = v.trangThai === "TAM_DUNG";
-            const isPercent = v.loaiGiamGia === "PHAN_TRAM";
-            const isShipping = v.loaiGiamGia === "MIEN_PHI_VAN_CHUYEN";
+          {promotionsState.loading && !promotionsState.data ? (
+            <View style={{ paddingVertical: 28, alignItems: "center", gap: 8 }}>
+              <ActivityIndicator color={Colors.champagneDeep} />
+              <Text style={{ fontSize: 12, fontFamily: "Jakarta", color: Colors.textMuted }}>
+                Đang đồng bộ kho voucher…
+              </Text>
+            </View>
+          ) : displayedVouchers.length === 0 ? (
+            <View style={{ paddingVertical: 28, alignItems: "center", gap: 8, paddingHorizontal: 16 }}>
+              <Ionicons name="ticket-outline" size={30} color={Colors.champagneDeep} />
+              <Text style={{ fontSize: 13.5, fontFamily: "JakartaSemiBold", color: Colors.primary, textAlign: "center" }}>
+                {voucherTab === "USED"
+                  ? "Chưa có mã ưu đãi nào đã sử dụng"
+                  : voucherTab === "READY"
+                  ? "Chưa có mã sẵn sàng áp dụng ngay"
+                  : "Ví voucher của bạn đang trống"}
+              </Text>
+              <Text style={{ fontSize: 12, fontFamily: "Jakarta", color: Colors.textMuted, textAlign: "center" }}>
+                {voucherTab === "USED"
+                  ? "Các mã đã hoàn tất thanh toán trên đơn hàng sẽ hiển thị tại đây."
+                  : "Ghé Trạm Thu Thập Voucher ở mục Khám phá để lưu thêm mã ưu đãi."}
+              </Text>
+              {voucherTab !== "USED" && (
+                <Pressable
+                  onPress={() => {
+                    setVoucherSheetOpen(false);
+                    router.push("/(shop)");
+                  }}
+                  style={[st.voucherUseBtn, { marginTop: 4, paddingHorizontal: 16 }]}
+                >
+                  <Text style={st.voucherUseBtnText}>Săn voucher ngay</Text>
+                </Pressable>
+              )}
+            </View>
+          ) : (
+            displayedVouchers.map((v) => {
+              const isUsed = v.used && !v.isOrderProcessing;
+              const isProcessing = v.used && v.isOrderProcessing;
+              const isPaused = v.status !== "DANG_DIEN_RA";
+              const isIneligible = !v.eligible && !v.used;
+              const isPercent = v.type === "PHAN_TRAM";
+              const isShipping = v.type === "MIEN_PHI_VAN_CHUYEN";
 
-            const percentUsed =
-              v.soLuongPhatHanh > 0
-                ? Math.min(100, Math.round((v.soLuongDaDung / v.soLuongPhatHanh) * 100))
-                : 0;
-            const isSoldOut = percentUsed >= 100;
-            const isDisabled = isPaused || isUsed || isProcessing || isSoldOut;
+              const percentUsed = v.usedPercent;
+              const isSoldOut = percentUsed >= 100;
+              const isDisabled = isPaused || isUsed || isProcessing || isSoldOut || isIneligible;
 
-            return (
-              <View
-                key={v.maKhuyenMai}
-                style={[
-                  st.voucherWalletCard,
-                  (isPaused || isUsed || isProcessing) && st.voucherWalletCardPaused,
-                ]}
-              >
-                {/* Left Coupon Badge */}
+              return (
                 <View
+                  key={v.code}
                   style={[
-                    st.voucherWalletLeft,
-                    isShipping && { backgroundColor: "#ECFDF5" },
-                    (isUsed || isProcessing) && { backgroundColor: "#F1F5F9" },
+                    st.voucherWalletCard,
+                    (isPaused || isUsed || isProcessing || isIneligible) && st.voucherWalletCardPaused,
                   ]}
                 >
-                  <Ionicons
-                    name={isShipping ? "car-outline" : isPercent ? "pricetag-outline" : "cash-outline"}
-                    size={20}
-                    color={
-                      isUsed || isProcessing
-                        ? Colors.textMuted
-                        : isShipping
-                        ? Colors.statusSuccess
-                        : Colors.champagneDeep
-                    }
-                  />
-                  <Text
+                  {/* Left Coupon Badge */}
+                  <View
                     style={[
-                      st.voucherWalletType,
-                      isShipping && { color: Colors.statusSuccess },
-                      (isUsed || isProcessing) && { color: Colors.textMuted },
+                      st.voucherWalletLeft,
+                      isShipping && { backgroundColor: "#ECFDF5" },
+                      (isUsed || isProcessing || isIneligible) && { backgroundColor: "#F1F5F9" },
                     ]}
                   >
-                    {isShipping ? "FREESHIP" : isPercent ? "GIẢM %" : "TIỀN MẶT"}
-                  </Text>
-                </View>
-
-                {/* Middle Info */}
-                <View style={st.voucherWalletMid}>
-                  <Text style={st.voucherWalletTitle} numberOfLines={1}>
-                    {v.tenChuongTrinh}
-                  </Text>
-                  <Text style={st.voucherWalletDiscount}>
-                    {isShipping
-                      ? "Miễn phí vận chuyển 30.000 đ"
-                      : isPercent
-                      ? `Giảm ${v.giaTriGiam}% ${v.giamToiDa ? `(tối đa ${formatVND(v.giamToiDa)})` : ""}`
-                      : `Giảm ${formatVND(v.giaTriGiam)}`}
-                  </Text>
-                  <Text style={st.voucherWalletCondition}>
-                    Đơn tối thiểu: {formatVND(v.giaTriDonHangToiThieu)}
-                  </Text>
-
-                  <View style={st.voucherWalletMetaRow}>
-                    <Text style={st.voucherWalletDate}>
-                      HSD: {v.ngayBatDau} - {v.ngayKetThuc}
-                    </Text>
-                  </View>
-
-                  {/* Shopee-style Progress Bar */}
-                  <View style={st.shopeeUsageRow}>
-                    <View style={st.shopeeTrack}>
-                      <View
-                        style={[
-                          st.shopeeFill,
-                          { width: `${percentUsed}%` },
-                          percentUsed >= 85 && { backgroundColor: "#EF4444" },
-                        ]}
-                      />
-                    </View>
-                    <Text style={[st.shopeeText, percentUsed >= 85 && { color: "#EF4444" }]}>
-                      {isSoldOut ? "Hết 100%" : `Đã dùng ${percentUsed}%`}
-                    </Text>
-                  </View>
-
-                  {isUsed && (
-                    <Text style={st.voucherUsedOrderText}>
-                      ✓ Đã dùng cho đơn {v.maDonHangDaDung || "DH00000001"}
-                    </Text>
-                  )}
-                  {isProcessing && (
-                    <Text style={[st.voucherUsedOrderText, { color: Colors.champagneDeep }]}>
-                      ⏳ Đang áp dụng cho đơn {v.maDonHangDaDung}
-                    </Text>
-                  )}
-                </View>
-
-                {/* Right Action */}
-                <View style={st.voucherWalletRight}>
-                  <View style={st.voucherCodeBadge}>
-                    <Text style={st.voucherCodeText}>{v.maPhieuGiamGia}</Text>
-                  </View>
-                  <Pressable
-                    disabled={isDisabled}
-                    onPress={() => {
-                      setVoucherSheetOpen(false);
-                      setToast(`Đã chọn mã ${v.maPhieuGiamGia}`);
-                      setTimeout(() => setToast(""), 2000);
-                      router.push({
-                        pathname: "/cart",
-                        params: { voucher: v.maPhieuGiamGia },
-                      });
-                    }}
-                    style={[
-                      st.voucherUseBtn,
-                      isDisabled && st.voucherUseBtnDisabled,
-                    ]}
-                  >
+                    <Ionicons
+                      name={isShipping ? "car-outline" : isPercent ? "pricetag-outline" : "cash-outline"}
+                      size={20}
+                      color={
+                        isUsed || isProcessing || isIneligible
+                          ? Colors.textMuted
+                          : isShipping
+                          ? Colors.statusSuccess
+                          : Colors.champagneDeep
+                      }
+                    />
                     <Text
-                      numberOfLines={1}
                       style={[
-                        st.voucherUseBtnText,
-                        isDisabled && { color: Colors.textMuted },
+                        st.voucherWalletType,
+                        isShipping && { color: Colors.statusSuccess },
+                        (isUsed || isProcessing || isIneligible) && { color: Colors.textMuted },
                       ]}
                     >
-                      {isUsed
-                        ? "Đã dùng"
-                        : isProcessing
-                        ? "Đang xử lý"
-                        : isPaused
-                        ? "Tạm dừng"
-                        : "Dùng ngay"}
+                      {isShipping ? "FREESHIP" : isPercent ? "GIẢM %" : "TIỀN MẶT"}
                     </Text>
-                  </Pressable>
+                  </View>
+
+                  {/* Middle Info */}
+                  <View style={st.voucherWalletMid}>
+                    <Text style={st.voucherWalletTitle} numberOfLines={1}>
+                      {v.name}
+                    </Text>
+                    <Text style={st.voucherWalletDiscount}>
+                      {isShipping
+                        ? `Miễn phí vận chuyển ${formatVND(v.value || 30000)}`
+                        : isPercent
+                        ? `Giảm ${v.value}% ${v.maxDiscount ? `(tối đa ${formatVND(v.maxDiscount)})` : ""}`
+                        : `Giảm ${formatVND(v.value)}`}
+                    </Text>
+                    <Text style={st.voucherWalletCondition}>
+                      {v.minimumTotal > 0 ? `Đơn tối thiểu: ${formatVND(v.minimumTotal)}` : "Áp dụng cho mọi đơn hàng"}
+                    </Text>
+
+                    <View style={st.voucherWalletMetaRow}>
+                      <Text style={st.voucherWalletDate}>
+                        HSD: {v.startsAt} - {v.expiresAt}
+                      </Text>
+                    </View>
+
+                    {/* Real usage progress bar from KhuyenMai.SoLuongDaDung / SoLuongPhatHanh */}
+                    <View style={st.shopeeUsageRow}>
+                      <View style={st.shopeeTrack}>
+                        <View
+                          style={[
+                            st.shopeeFill,
+                            { width: `${percentUsed}%` },
+                            percentUsed >= 85 && { backgroundColor: "#EF4444" },
+                          ]}
+                        />
+                      </View>
+                      <Text style={[st.shopeeText, percentUsed >= 85 && { color: "#EF4444" }]}>
+                        {isSoldOut ? "Hết 100%" : `Đã dùng ${percentUsed}%`}
+                      </Text>
+                    </View>
+
+                    {isUsed && (
+                      <Text style={st.voucherUsedOrderText}>
+                        ✓ Đã dùng{v.usedOrderId ? ` cho đơn ${v.usedOrderId}` : ""}
+                      </Text>
+                    )}
+                    {isProcessing && (
+                      <Text style={[st.voucherUsedOrderText, { color: Colors.champagneDeep }]}>
+                        ⏳ Đang áp dụng{v.usedOrderId ? ` cho đơn ${v.usedOrderId}` : ""}
+                      </Text>
+                    )}
+                    {isIneligible && v.ineligibleReason && (
+                      <Text style={[st.voucherUsedOrderText, { color: Colors.champagneDeep }]}>
+                        {v.ineligibleReason}
+                      </Text>
+                    )}
+                  </View>
+
+                  {/* Right Action */}
+                  <View style={st.voucherWalletRight}>
+                    <View style={st.voucherCodeBadge}>
+                      <Text style={st.voucherCodeText}>{v.code}</Text>
+                    </View>
+                    <Pressable
+                      disabled={isDisabled}
+                      onPress={() => {
+                        setVoucherSheetOpen(false);
+                        setToast(`Đã chọn mã ${v.code}`);
+                        setTimeout(() => setToast(""), 2000);
+                        router.push({
+                          pathname: "/cart",
+                          params: { voucher: v.code },
+                        });
+                      }}
+                      style={[
+                        st.voucherUseBtn,
+                        isDisabled && st.voucherUseBtnDisabled,
+                      ]}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          st.voucherUseBtnText,
+                          isDisabled && { color: Colors.textMuted },
+                        ]}
+                      >
+                        {isUsed
+                          ? "Đã dùng"
+                          : isProcessing
+                          ? "Đang xử lý"
+                          : isSoldOut
+                          ? "Hết lượt"
+                          : isPaused
+                          ? "Tạm dừng"
+                          : isIneligible
+                          ? "Chưa đủ ĐK"
+                          : "Dùng ngay"}
+                      </Text>
+                    </Pressable>
+                  </View>
                 </View>
-              </View>
-            );
-          })}
+              );
+            })
+          )}
         </ScrollView>
       </Sheet>
 

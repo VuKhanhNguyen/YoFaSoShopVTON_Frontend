@@ -341,7 +341,7 @@ export default function ProductDetailScreen() {
     : currentMockVariant
     ? tonKho(currentMockVariant, effectiveSize as any)
     : 8;
-  const maxQty = Math.min(99, Math.max(0, stock));
+  const maxQty = Math.min(9999, Math.max(0, stock));
   const activeVariantId = currentVariantByOption?.variantId || activeSku;
   const inCartQty =
     cartState.data?.find((r) => String(r.variantId) === String(activeVariantId))
