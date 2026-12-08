@@ -24,6 +24,7 @@
         "foregroundImage": "./assets/brand/app-icon.png"
       },
       "package": "com.yofaso.shop",
+      "versionCode": 1,
       "googleServicesFile": "./google-services.json",
       "predictiveBackGestureEnabled": false,
       "permissions": [
@@ -77,7 +78,8 @@
           ]
         }
       ],
-      "./plugins/withHandGestureCamera"
+      "./plugins/withHandGestureCamera",
+      "./plugins/withAndroidReleaseSigning"
     ],
     "experiments": {
       "typedRoutes": true,
