@@ -935,7 +935,7 @@ export async function exportO2OPickingPdf(
   y += infoH + 22;
 
   if (info.advice) {
-    const adviceLines = wrapText(ctx, `Stylist AI: "${info.advice}"`, innerW - 36);
+    const adviceLines = wrapText(ctx, `YoFi Stylist: "${info.advice}"`, innerW - 36);
     const aH = adviceLines.length * 24 + 22;
     drawRoundedRect(ctx, innerL, y, innerW, aH, 10, "#f8f5ef", "#c5a880", 1.5);
     ctx.textAlign = "left";

@@ -60,7 +60,7 @@ export default function SupportScreen() {
           </View>
           <Text style={st.heroTitle}>Shop có thể giúp gì cho bạn?</Text>
           <Text style={st.heroDesc}>
-            Tư vấn chọn size, phối đồ VTON tức thì 24/7 cùng Trợ lý AI hoặc trao đổi trực tiếp cùng Chủ shop ({SHOP_SUPPORT.hours}).
+            Tư vấn chọn size, phối đồ VTON tức thì 24/7 cùng YoFi hoặc trao đổi trực tiếp cùng Chủ shop ({SHOP_SUPPORT.hours}).
           </Text>
 
           <View style={st.heroActions}>
@@ -69,7 +69,7 @@ export default function SupportScreen() {
               style={st.heroPrimaryBtn}
             >
               <Ionicons name="sparkles" size={17} color={Colors.primary} />
-              <Text style={st.heroPrimaryText}>Chat với Trợ lý AI (24/7)</Text>
+              <Text style={st.heroPrimaryText}>Chat với YoFi (24/7)</Text>
             </ScalePressable>
 
             <ScalePressable

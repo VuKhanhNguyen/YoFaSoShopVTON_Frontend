@@ -157,7 +157,7 @@ export function Analytics() {
   return (
     <>
       <PageHeading
-        eyebrow="Tác động của AI · VTON & AI Stylist"
+        eyebrow="Tác động của AI · VTON & YoFi Stylist"
         title="Báo cáo tác động kinh doanh của AI"
         detail={`${(report?.totalSessions || 0).toLocaleString("vi-VN")} phiên thử đồ trong ${days} ngày qua`}
       >
@@ -198,7 +198,7 @@ export function Analytics() {
           positive={vtonRetRate <= nonVtonRetRate}
         />
         <Metric
-          label="Doanh thu bán kèm AI Stylist"
+          label="Doanh thu bán kèm YoFi Stylist"
           value={vnd(Number(report?.crossSell?.revenue || 0))}
           note={`${report?.crossSell?.purchasedSuggestions || 0} gợi ý đã chuyển thành ${vnLabel("DA_MUA")}`}
           positive={Number(report?.crossSell?.revenue || 0) > 0}

@@ -25,7 +25,7 @@ export const SUPPORT_FAQS = [
   {
     id: "size",
     title: "Cách chọn size chuẩn tại YoFaSo Shop",
-    body: "Bạn có thể đối chiếu bảng quy đổi size bên dưới theo chiều cao & cân nặng. Nếu phân vân giữa 2 size: chọn size nhỏ hơn nếu thích dáng ôm gọn, hoặc tăng 1 size nếu thích dáng suông thoải mái. Trợ lý AI cũng có thể tư vấn theo từng chất liệu sản phẩm.",
+    body: "Bạn có thể đối chiếu bảng quy đổi size bên dưới theo chiều cao & cân nặng. Nếu phân vân giữa 2 size: chọn size nhỏ hơn nếu thích dáng ôm gọn, hoặc tăng 1 size nếu thích dáng suông thoải mái. YoFi cũng có thể tư vấn theo từng chất liệu sản phẩm.",
     showSizeTable: true,
   },
   {

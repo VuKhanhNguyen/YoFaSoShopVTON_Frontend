@@ -114,7 +114,7 @@ export const Wardrobe = memo(function Wardrobe() {
             </View>
           </View>
           <Text style={st.sectionSubtitle}>
-            Lưu trữ các phiên ướm thử & bảng điểm Stylist
+            Lưu trữ các phiên ướm thử & bảng điểm YoFi Stylist
           </Text>
         </View>
         {!user ? (

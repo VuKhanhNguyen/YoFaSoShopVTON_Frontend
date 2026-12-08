@@ -36,7 +36,7 @@ const slides = [
     image: EditorialImages.onboard2,
     tag: "Công thức thẩm mỹ 40-40-20",
     icon: "git-commit-outline" as const,
-    title: "Trợ lý Stylist chấm điểm tỉ lệ & phối màu",
+    title: "YoFi — Stylist chấm điểm tỉ lệ & phối màu",
     desc: "Mỗi outfit được chấm điểm theo tỉ lệ cơ thể và sự hài hoà của bánh xe màu sắc, kèm gợi ý cải thiện để hack dáng tối đa.",
   },
   {

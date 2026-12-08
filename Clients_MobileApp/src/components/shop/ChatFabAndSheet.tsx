@@ -35,6 +35,7 @@ import { Colors, Fonts, Radii, Shadows } from "@/constants/theme";
 import { tenTrangThaiDonHang } from "@/lib/orders-data";
 import { api, chatImageSource, publicUrl } from "@/lib/api";
 import { useChatModal, type ChatChannel } from "@/lib/chat-context";
+import { parseChatMarkdown } from "@/lib/chat-markdown";
 import { useSession } from "@/lib/session";
 import {
   SHOP_SUPPORT,
@@ -108,10 +109,10 @@ interface ChatMessageItem {
 }
 
 const WELCOME_PROMPTS = [
-  "Tìm áo sơ mi / polo đang bán",
+  "YoFi là ai? Giới thiệu về shop nhé!",
+  "Shop có áo polo nam không?",
   "Cao 1m62 nặng 55kg mặc size gì?",
   "Gợi ý phối đồ đi làm thanh lịch",
-  "Mã giảm giá & liên hệ Chủ shop",
 ] as const;
 
 function formatPrice(value?: number | null) {
@@ -238,7 +239,7 @@ export const FloatingChatBubble = memo(function FloatingChatBubble() {
         <Animated.View
           accessible
           accessibilityRole="button"
-          accessibilityLabel="Mở Trợ lý AI và Live Chat Chủ shop YoFaSo"
+          accessibilityLabel="Mở YoFi và Live Chat Chủ shop YoFaSo"
           style={[st.fabCircle, animStyle]}
         >
           <ExpoImage
@@ -533,7 +534,7 @@ export const ChatSheetModal = memo(function ChatSheetModal() {
 
   const tabOptions = useMemo(
     () => [
-      { id: "TRO_LY_AI" as const, label: "Trợ lý AI", icon: "sparkles-outline" as const },
+      { id: "TRO_LY_AI" as const, label: "YoFi", icon: "sparkles-outline" as const },
       {
         id: "CHU_SHOP" as const,
         label: unreadShopCount > 0 ? `Chủ shop (${unreadShopCount})` : "Chủ shop",
@@ -555,7 +556,7 @@ export const ChatSheetModal = memo(function ChatSheetModal() {
             <Text style={st.senderTag}>
               {isShop
                 ? `Chủ shop YoFaSo${item.staffName ? ` · ${item.staffName}` : ""}`
-                : "Trợ lý AI YoFaSo"}
+                : "YoFi · AI Stylist"}
             </Text>
           )}
           <View style={[st.bubble, isMine ? st.bubbleMine : isShop ? st.bubbleShop : st.bubbleAi]}>
@@ -572,7 +573,29 @@ export const ChatSheetModal = memo(function ChatSheetModal() {
                 />
               </Pressable>
             )}
-            <Text style={[st.msgText, isMine && st.msgTextMine]}>{item.content}</Text>
+            {isMine ? (
+              <Text style={[st.msgText, st.msgTextMine]}>{item.content}</Text>
+            ) : (
+              <Text style={st.msgText}>
+                {parseChatMarkdown(item.content).map((seg, idx) =>
+                  seg.type === "bold" ? (
+                    <Text key={idx} style={st.msgTextBold}>
+                      {seg.text}
+                    </Text>
+                  ) : seg.type === "code" ? (
+                    <Text key={idx} style={st.msgTextCode}>
+                      {seg.text}
+                    </Text>
+                  ) : seg.type === "italic" ? (
+                    <Text key={idx} style={st.msgTextItalic}>
+                      {seg.text}
+                    </Text>
+                  ) : (
+                    seg.text
+                  ),
+                )}
+              </Text>
+            )}
             <View style={st.msgMetaRow}>
               {isMine && (
                 <Ionicons
@@ -780,14 +803,14 @@ export const ChatSheetModal = memo(function ChatSheetModal() {
               <Text style={st.sheetTitle}>Trò chuyện YoFaSo</Text>
               <Text style={st.sheetSub}>
                 {channel === "TRO_LY_AI"
-                  ? "Tư vấn thời trang 24/7"
+                  ? "YoFi · Stylist thời trang 24/7"
                   : "Nhắn tin trực tiếp với Chủ shop (08:00 - 22:00)"}
               </Text>
             </View>
 
             {channel === "TRO_LY_AI" && (
               <ScalePressable
-                accessibilityLabel="Tạo đoạn chat AI mới"
+                accessibilityLabel="Tạo đoạn chat mới với YoFi"
                 onPress={() => {
                   resetAiSession();
                   setMessages([]);
@@ -914,12 +937,12 @@ export const ChatSheetModal = memo(function ChatSheetModal() {
                       </View>
                       <Text style={st.emptyTitle}>
                         {channel === "TRO_LY_AI"
-                          ? "Xin chào! Em là Trợ lý Thời trang YoFaSo"
+                          ? "Xin chào! Mình là YoFi"
                           : "Kênh trao đổi trực tiếp cùng Chủ shop"}
                       </Text>
                       <Text style={st.emptySub}>
                         {channel === "TRO_LY_AI"
-                          ? "Hỏi em về sản phẩm, size, màu sắc, phối đồ VTON, voucher hoặc đơn hàng tại YoFaSo Shop nhé!"
+                          ? "Stylist AI của YoFaSo Shop — cứ hỏi YoFi về sản phẩm, chọn size, phối đồ VTON, voucher hay đơn hàng nhé!"
                           : "Hãy để lại lời nhắn hoặc hình ảnh cần hỗ trợ. Chủ shop sẽ phản hồi ngay khi trực tuyến."}
                       </Text>
                       {channel === "TRO_LY_AI" && (
@@ -942,7 +965,7 @@ export const ChatSheetModal = memo(function ChatSheetModal() {
                   sending && channel === "TRO_LY_AI" ? (
                     <View style={st.typingRow}>
                       <ActivityIndicator size="small" color={Colors.champagneDeep} />
-                      <Text style={st.typingText}>Trợ lý AI đang chọn gợi ý cho bạn…</Text>
+                      <Text style={st.typingText}>YoFi đang chọn gợi ý cho bạn…</Text>
                     </View>
                   ) : null
                 }
@@ -990,7 +1013,7 @@ export const ChatSheetModal = memo(function ChatSheetModal() {
                   onChangeText={setDraft}
                   placeholder={
                     channel === "TRO_LY_AI"
-                      ? "Hỏi về sản phẩm, phối đồ..."
+                      ? "Hỏi YoFi về quần áo, size, phối đồ..."
                       : "Nhắn tin cho Chủ shop..."
                   }
                   placeholderTextColor={Colors.textMuted}
@@ -1318,8 +1341,22 @@ const st = StyleSheet.create({
   msgText: {
     fontFamily: Fonts.sans,
     fontSize: 13.5,
-    lineHeight: 20,
+    lineHeight: 20.5,
+    color: "#1E293B",
+  },
+  msgTextBold: {
+    fontFamily: Fonts.sansSemiBold,
     color: Colors.primary,
+  },
+  msgTextItalic: {
+    fontStyle: "italic",
+    color: Colors.textSecondary,
+  },
+  msgTextCode: {
+    fontFamily: Fonts.mono,
+    fontSize: 12.5,
+    color: Colors.champagneDeep,
+    backgroundColor: Colors.champagneSubtle,
   },
   msgTextMine: {
     color: Colors.primary,

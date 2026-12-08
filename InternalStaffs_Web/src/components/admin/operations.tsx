@@ -243,11 +243,11 @@ export function AdminOperations({
         suggestedReplies: string[];
       }>("/admin/ai/review-assist", "POST", { reviewId });
       setReviewAiMap((prev) => ({ ...prev, [reviewId]: res }));
-      pushToast({ tone: "success", title: "AI đã phân tích đánh giá và gợi ý câu trả lời" });
+      pushToast({ tone: "success", title: "YoFi đã phân tích đánh giá và gợi ý câu trả lời" });
     } catch (err) {
       pushToast({
         tone: "error",
-        title: "Không phân tích được đánh giá bằng AI",
+        title: "YoFi chưa phân tích được đánh giá",
         detail: err instanceof Error ? err.message : undefined,
       });
     } finally {
@@ -1488,7 +1488,7 @@ export function AdminOperations({
                       ) : (
                         <Sparkles className="h-3.5 w-3.5 text-accent-hover" />
                       )}
-                      AI Kiểm tra & Gợi ý trả lời
+                      YoFi Kiểm tra & Gợi ý trả lời
                     </Button>
                     {replySaved === r.id && (
                       <span role="status" className="text-xs text-success">
