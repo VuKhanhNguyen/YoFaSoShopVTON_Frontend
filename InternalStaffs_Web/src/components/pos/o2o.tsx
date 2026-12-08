@@ -214,7 +214,7 @@ export function O2O({
           shelf: r.shelf,
           sessionId: res.sessionId,
         }),
-        tag: "Gợi ý phối đồ AI",
+        tag: "Gợi ý phối đồ YoFi",
         projectedScore: r.projectedScore,
         reason: r.reason,
       });
@@ -315,7 +315,7 @@ export function O2O({
         if (r.sku && r.shelf && r.stock !== undefined) {
           items.push({
             ...toBienThe(r),
-            tag: "Gợi ý phối đồ AI",
+            tag: "Gợi ý phối đồ YoFi",
             projectedScore: r.projectedScore,
             reason: r.reason,
           });
@@ -326,14 +326,14 @@ export function O2O({
             );
             items.push({
               ...toBienThe(full),
-              tag: "Gợi ý phối đồ AI",
+              tag: "Gợi ý phối đồ YoFi",
               projectedScore: r.projectedScore,
               reason: r.reason,
             });
           } catch {
             items.push({
               ...toBienThe(r),
-              tag: "Gợi ý phối đồ AI",
+              tag: "Gợi ý phối đồ YoFi",
               projectedScore: r.projectedScore,
               reason: r.reason,
             });
@@ -700,7 +700,7 @@ export function O2O({
 
               {data.advice && (
                 <p className="text-xs text-muted-foreground italic border-l-2 border-accent pl-3">
-                  Stylist AI nhận xét: &ldquo;{data.advice}&rdquo;
+                  YoFi nhận xét: &ldquo;{data.advice}&rdquo;
                 </p>
               )}
             </>
@@ -715,7 +715,7 @@ export function O2O({
                 </h3>
               </div>
               <span className="rounded-full bg-accent-subtle px-3 py-1 text-xs font-bold text-accent-hover">
-                {loadingRecs ? "Đang tính gợi ý AI…" : `${productRecs.length} gợi ý phối đồ`}
+                {loadingRecs ? "YoFi đang tính gợi ý…" : `${productRecs.length} gợi ý phối đồ`}
               </span>
             </div>
           )}

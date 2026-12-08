@@ -706,7 +706,7 @@ export const Explore = memo(function Explore() {
             </View>
           </View>
           <Text style={st.comboRatingText}>
-            ★ Điểm Stylist: 92/100 · Tỉ lệ vàng 1/3 - 2/3
+            ★ Điểm YoFi Stylist: 92/100 · Tỉ lệ vàng 1/3 - 2/3
           </Text>
           <View style={st.comboFooter}>
             <View>

@@ -942,7 +942,7 @@ export function ProductCrudStudio({
 
   const handleAiGenerateDescription = async () => {
     if (!form.name.trim()) {
-      toast.warning({ title: "Vui lòng nhập tên sản phẩm trước khi gọi AI viết mô tả." });
+      toast.warning({ title: "Vui lòng nhập tên sản phẩm trước khi nhờ YoFi viết mô tả." });
       return;
     }
     setGeneratingDesc(true);
@@ -975,7 +975,7 @@ export function ProductCrudStudio({
       });
     } catch (err) {
       toast.error({
-        title: "Không sinh được mô tả bằng AI",
+        title: "YoFi chưa sinh được mô tả sản phẩm",
         detail: err instanceof Error ? err.message : undefined,
       });
     } finally {
@@ -2639,7 +2639,7 @@ export function ProductCrudStudio({
                       ) : (
                         <Sparkles className="h-3.5 w-3.5 text-accent-hover" />
                       )}
-                      {generatingDesc ? "AI đang viết…" : "AI Viết mô tả"}
+                      {generatingDesc ? "YoFi đang viết…" : "YoFi Viết mô tả"}
                     </Button>
                     <Button
                       type="button"

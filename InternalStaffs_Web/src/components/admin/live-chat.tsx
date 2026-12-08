@@ -308,9 +308,9 @@ export function LiveChatCSKH({
       }>("/admin/ai/chat-suggest", "POST", { customerId: selectedId });
       setAiIntentSummary(res.intentSummary || null);
       setAiSuggestions(Array.isArray(res.suggestedReplies) ? res.suggestedReplies : []);
-      pushToast({ tone: "success", title: "Đã tạo gợi ý trả lời nhanh AI", detail: "Bấm vào mẫu câu để chèn vào ô soạn thảo." });
+      pushToast({ tone: "success", title: "YoFi đã tạo gợi ý trả lời nhanh", detail: "Bấm vào mẫu câu để chèn vào ô soạn thảo." });
     } catch (e) {
-      const msg = e instanceof Error ? e.message : "Không thể lấy gợi ý trả lời AI.";
+      const msg = e instanceof Error ? e.message : "Không thể lấy gợi ý trả lời từ YoFi.";
       setError(msg);
       pushToast({ tone: "error", title: msg });
     } finally {
@@ -667,7 +667,7 @@ export function LiveChatCSKH({
                     <div className="mb-1.5 flex items-center justify-between gap-2">
                       <span className="flex items-center gap-1.5 text-[11px] font-semibold text-accent-hover">
                         <Sparkles className="h-3.5 w-3.5" />
-                        {aiIntentSummary || "Gợi ý trả lời nhanh từ AI (bấm để chèn, không tự gửi)"}
+                        {aiIntentSummary || "Gợi ý trả lời nhanh từ YoFi (bấm để chèn, không tự gửi)"}
                       </span>
                       <button
                         type="button"
@@ -676,7 +676,7 @@ export function LiveChatCSKH({
                           setAiIntentSummary(null);
                         }}
                         className="text-muted-foreground hover:text-foreground"
-                        aria-label="Ẩn gợi ý AI"
+                        aria-label="Ẩn gợi ý YoFi"
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
@@ -746,8 +746,8 @@ export function LiveChatCSKH({
                     size="icon"
                     disabled={aiSuggesting || sending}
                     onClick={() => void handleAiSuggest()}
-                    title="AI Gợi ý trả lời nhanh"
-                    aria-label="AI Gợi ý trả lời nhanh"
+                    title="YoFi gợi ý trả lời nhanh"
+                    aria-label="YoFi gợi ý trả lời nhanh"
                   >
                     {aiSuggesting ? (
                       <Loader2 className="h-4 w-4 animate-spin" />

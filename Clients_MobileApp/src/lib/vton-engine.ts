@@ -100,7 +100,7 @@ export function loiNhanXet(score: number): string {
   if (score >= 90) return "Bản phối đỉnh cao! Tỉ lệ chia chuẩn chỉnh, màu sắc bổ trợ và làm bật khí chất sang trọng của bạn.";
   if (score >= 75) return "Bản phối rất thanh lịch. Bạn có thể phối thêm một chiếc quần cạp cao hoặc sơ vin nhẹ để đôi chân trông dài hơn.";
   if (score >= 60) return "Bản phối khá ổn, nhưng nên điều chỉnh độ tương phản màu sắc hoặc chọn vải trơn để tăng vẻ sang trọng.";
-  return "Bản phối này chưa tối ưu tỉ lệ vóc dáng — hãy thử gợi ý của Stylist bên dưới để cải thiện điểm số.";
+  return "Bản phối này chưa tối ưu tỉ lệ vóc dáng — hãy thử gợi ý của YoFi bên dưới để cải thiện điểm số.";
 }
 
 export function goiYBanKem(chinh: MonDo, catalog: SanPham[] = SAN_PHAM_MOCK) {

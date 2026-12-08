@@ -192,7 +192,7 @@ export const VIETNAMESE_LABELS: Record<string, string> = {
   TICH_CUC: "Tích cực",
   TRUNG_LAP: "Trung lập",
   TIEU_CUC: "Tiêu cực",
-  TRO_LY_AI: "Trợ lý AI",
+  TRO_LY_AI: "Trợ lý YoFi",
   CHU_SHOP: "Chủ shop",
   KHACH_HANG: "Khách hàng",
   NGOAI_PHAM_VI: "Ngoài phạm vi",

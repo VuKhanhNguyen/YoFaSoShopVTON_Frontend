@@ -171,13 +171,13 @@ export function Finance() {
       setAiSummary(data);
       pushToast({
         tone: "success",
-        title: "Đã tạo tóm tắt vận hành AI",
+        title: "YoFi đã tạo tóm tắt vận hành",
         detail: data.cached ? "Dùng bản cache trong 10 phút gần nhất" : "",
       });
     } catch (err) {
       pushToast({
         tone: "error",
-        title: "Không tạo được tóm tắt AI",
+        title: "YoFi chưa tạo được tóm tắt",
         detail: err instanceof Error ? err.message : undefined,
       });
     } finally {
@@ -591,7 +591,7 @@ export function Finance() {
             </span>
             <div>
               <h2 className="text-sm font-semibold text-foreground">
-                Trợ lý AI Tóm tắt kinh doanh & Cảnh báo tồn kho
+                YoFi · Trợ lý Tóm tắt kinh doanh & Cảnh báo tồn kho
               </h2>
               <p className="text-xs text-muted-foreground">
                 Tổng hợp hành động ưu tiên từ số liệu doanh thu, tồn kho thấp và đầu việc chờ duyệt.
@@ -620,7 +620,7 @@ export function Finance() {
               ) : (
                 <Sparkles className="mr-1.5 h-3.5 w-3.5" />
               )}
-              {aiSummary ? "Cập nhật tóm tắt AI" : "Phân tích AI tổng quan"}
+              {aiSummary ? "Cập nhật tóm tắt YoFi" : "Nhờ YoFi phân tích tổng quan"}
             </Button>
           </div>
         </div>

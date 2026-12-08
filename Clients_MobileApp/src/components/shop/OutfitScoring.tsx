@@ -432,7 +432,7 @@ export function OutfitScoring({
                   </View>
                 )}
                 <Text style={st.stylistAuthor}>
-                  {isAiStylist ? "— AI Stylist YoFaSo Atelier" : "— Tư vấn Stylist YoFaSo"}
+                  {isAiStylist ? "— YoFi · AI Stylist YoFaSo Atelier" : "— YoFi · Stylist YoFaSo"}
                 </Text>
               </View>
             </View>
