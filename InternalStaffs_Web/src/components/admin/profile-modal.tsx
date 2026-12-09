@@ -30,7 +30,7 @@ import {
 } from "@/components/ui/dialog";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { api, ApiError } from "@/lib/api";
-import { useAuth, ACCOUNTS } from "@/lib/auth";
+import { useAuth, ROLE_META } from "@/lib/auth";
 import { pushToast } from "@/lib/feedback";
 
 interface UserProfileData {
@@ -645,7 +645,7 @@ export function ProfileModal({
     });
   };
 
-  const accInfo = ACCOUNTS[user?.role ?? "ROLE_SHOP_ADMIN"];
+  const accInfo = ROLE_META[user?.role ?? "ROLE_SHOP_ADMIN"];
   const avatarSrc = getAvatarUrl(profile, avatarVersion);
 
   return (

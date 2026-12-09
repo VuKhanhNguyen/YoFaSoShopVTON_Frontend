@@ -55,6 +55,7 @@ export interface WhOrder {
   phone: string;
   address: string;
   status: WhStatus;
+  orderNote?: string | null;
   cancelReason?: string;
   lines: WhLine[];
 }

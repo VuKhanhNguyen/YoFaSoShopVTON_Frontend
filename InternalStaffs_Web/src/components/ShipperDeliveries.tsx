@@ -831,13 +831,22 @@ function StopView({
     if (!reason) return;
     try {
       setSubmitting(true);
-      await api(`/staff/orders/${encodeURIComponent(stop.maDon)}/delivery-failed`, "POST", {
-        reason,
-        note: FAIL_REASONS[reason],
-      });
+      const res = await api<Record<string, unknown>>(
+        `/staff/orders/${encodeURIComponent(stop.maDon)}/delivery-failed`,
+        "POST",
+        {
+          reason,
+          note: FAIL_REASONS[reason],
+        },
+      );
       pushToast({ tone: "info", title: `Đã cập nhật trạng thái đơn #${stop.maDon}` });
       clearStopDraft();
-      onSave(failDelivery(stop, reason));
+      const mapped = res && typeof res === "object" ? mapOrderToStop(res) : null;
+      onSave(
+        mapped
+          ? { ...failDelivery(stop, reason), ...mapped, maDon: stop.maDon, lyDo: reason }
+          : failDelivery(stop, reason),
+      );
     } catch (e: unknown) {
       pushToast({
         tone: "error",

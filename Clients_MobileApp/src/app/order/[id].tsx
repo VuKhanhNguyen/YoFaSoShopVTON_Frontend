@@ -227,7 +227,7 @@ export default function OrderDetailScreen() {
     try {
       await api(`/orders/${encodeURIComponent(id)}/return-request`, "POST", {
         reason: finalReason,
-        channel: returnChannel,
+        returnMethod: returnChannel,
       });
       setReturnSheetVisible(false);
       setReturnCustomNote("");

@@ -399,7 +399,7 @@ function extractReferencesFromDetail(detail: AdminProductDetail): EditorFormStat
       const isRef01 = fileName.toLowerCase().includes("--ref01");
       return {
         assetId: img.originalAssetId,
-        url: originalPath ? catalogImage(originalPath) : "/assets/samples/croptop-ref01.png",
+        url: originalPath ? catalogImage(originalPath) : "",
         name: fileName,
         imageId: img.imageId,
         isCover: Boolean(img.cover) || isRef01 || idx === 0,
@@ -464,7 +464,7 @@ function buildAreasFromDetail(detail: AdminProductDetail): ProductColorArea[] {
       imageId: img.imageId,
       assetId: img.originalAssetId,
       cutoutAssetId: img.cutoutAssetId ?? null,
-      originalUrl: originalPath ? catalogImage(originalPath) : "/assets/samples/croptop-img01-original.png",
+      originalUrl: originalPath ? catalogImage(originalPath) : "",
       cutoutUrl: cutoutPath ? catalogImage(cutoutPath) : null,
       colorName: firstVariant?.colorName || dominant.name || `Màu ${idx + 1}`,
       dominantHex: dominant.hex,
@@ -491,7 +491,7 @@ function buildAreasFromDetail(detail: AdminProductDetail): ProductColorArea[] {
     areas.push({
       areaId: `orphan-${extraIdx++}`,
       assetId: "",
-      originalUrl: "/assets/samples/croptop-img01-original.png",
+      originalUrl: "",
       colorName: first.colorName,
       dominantHex: hex,
       palette: [{ name: first.colorName, hex, share: 1 }],
@@ -2590,11 +2590,17 @@ export function ProductCrudStudio({
                             isCover ? "border-primary ring-2 ring-primary/40" : "border-border"
                           }`}
                         >
-                          <img
-                            src={refImg.url}
-                            alt={`Ảnh người mẫu ${idx + 1}`}
-                            className="h-full w-full object-cover"
-                          />
+                          {refImg.url ? (
+                            <img
+                              src={refImg.url}
+                              alt={`Ảnh người mẫu ${idx + 1}`}
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <div className="flex h-full w-full items-center justify-center px-1 text-center text-[9px] text-muted-foreground">
+                              Chưa có ảnh
+                            </div>
+                          )}
                           {isCover && (
                             <span className="absolute bottom-0 inset-x-0 bg-primary/95 py-0.5 text-center text-[8px] font-bold text-primary-foreground shadow-xs">
                               Ảnh bìa

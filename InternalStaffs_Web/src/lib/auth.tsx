@@ -27,45 +27,26 @@ export interface StaffUser {
   roles?: string[];
 }
 
-export const ACCOUNTS: Record<
-  Role,
-  { email: string; pass: string; name: string; code: string; label: string; icon: string }
-> = {
+export const ROLE_META: Record<Role, { label: string; icon: string }> = {
   ROLE_SHOP_ADMIN: {
-    email: "adminyofaso",
-    pass: "TestingPassword123",
-    name: "Nguyễn Văn Tài",
-    code: "NV-01",
     label: "Chủ shop / Quản trị viên",
     icon: "👑",
   },
   ROLE_STAFF_CASHIER: {
-    email: "cashierlanphuong",
-    pass: "TestingPassword123",
-    name: "Đặng Lan Phương",
-    code: "NV-02",
     label: "Thu ngân bán lẻ POS",
     icon: "💳",
   },
   ROLE_STAFF_WAREHOUSE: {
-    email: "whmanhhung",
-    pass: "TestingPassword123",
-    name: "Đỗ Mạnh Hùng",
-    code: "NV-03",
     label: "Nhân viên kho / điều phối",
     icon: "📦",
   },
   ROLE_STAFF_SHIPPER: {
-    email: "shipquocbao",
-    pass: "TestingPassword123",
-    name: "Phan Quốc Bảo",
-    code: "NV-04",
     label: "Nhân viên giao vận",
     icon: "🛵",
   },
 };
 
-export const ROLES = Object.keys(ACCOUNTS) as Role[];
+export const ROLES = Object.keys(ROLE_META) as Role[];
 
 /** Chỉ chấp nhận đúng 4 vai trò nội bộ; tuyệt đối không bao giờ fallback sang ROLE_SHOP_ADMIN. */
 export function resolveStaffRole(roles?: readonly unknown[] | null): Role | null {
@@ -88,19 +69,6 @@ export function roleHome(role: Role): string {
     case "ROLE_STAFF_SHIPPER":
       return "/shipper/deliveries";
   }
-}
-
-/** Chỉ dùng khi dev offline hoàn toàn (status === 0); kiểm tra đúng mật khẩu tài khoản mẫu. */
-export function authenticateDemo(email: string, pass: string): StaffUser | null {
-  if (process.env.NODE_ENV === "production") return null;
-  const e = email.trim().toLowerCase();
-  for (const role of ROLES) {
-    const acc = ACCOUNTS[role];
-    if (acc.email.toLowerCase() === e && acc.pass === pass) {
-      return { role, name: acc.name, code: acc.code, email: acc.email, roles: [role] };
-    }
-  }
-  return null;
 }
 
 const STORAGE_KEY = "yofaso-staff-session";
@@ -417,25 +385,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (err instanceof Error && "status" in err && (err as { status: number }).status !== 0) {
         throw err;
       }
-
-      const demo = authenticateDemo(cleanEmail, pass);
-      if (demo) {
-        setUser(demo);
-        if (remember) {
-          window.localStorage.setItem(STORAGE_KEY, JSON.stringify(demo));
-        } else {
-          window.localStorage.removeItem(STORAGE_KEY);
-        }
-        broadcastAuthChange({
-          type: "LOGIN",
-          role: demo.role,
-          code: demo.code,
-          email: demo.email,
-          ts: Date.now(),
-        });
-        return demo;
-      }
-      return null;
+      throw new Error("Không thể kết nối máy chủ xác thực. Vui lòng kiểm tra Backend.");
     }
   };
 

@@ -338,63 +338,123 @@ export function AdminOperations({
     }
   };
 
+  type RawStaffOrderLine = {
+    lineId?: string;
+    sku?: string;
+    name?: string;
+    ten?: string;
+    productName?: string;
+    size?: string;
+    colorName?: string;
+    mau?: string;
+    quantity?: number;
+    qty?: number;
+    unitPrice?: number;
+    price?: number;
+  };
+
+  type RawStaffOrder = {
+    orderId: string;
+    createdAt?: string;
+    channel?: string;
+    recipientName?: string;
+    phone?: string;
+    address?: string | null;
+    shipper?: string | null;
+    shipperId?: string | null;
+    carrierName?: string | null;
+    externalTrackingCode?: string | null;
+    orderNote?: string | null;
+    status?: string;
+    paymentStatus?: string;
+    paymentMethod?: string;
+    hasPodPhoto?: boolean;
+    podPhotoUrl?: string | null;
+    collectedViaVietQr?: boolean;
+    settlementStatus?: string;
+    shippingFee?: number;
+    discount?: number;
+    subtotal?: number;
+    collectAmount?: number;
+    lines?: RawStaffOrderLine[];
+    items?: RawStaffOrderLine[];
+  };
+
+  const mapStaffOrderToAdminOrder = (o: RawStaffOrder): AdminOrder => {
+    const channel: "ONLINE_APP" | "TAI_QUAY_POS" =
+      o.channel === "TAI_QUAY_POS" ? "TAI_QUAY_POS" : "ONLINE_APP";
+    const rawSubtotal = Number(o.subtotal || o.collectAmount || 0);
+    const rawDiscount = Number(o.discount || 0);
+    const rawShipping = Number(o.shippingFee || 0);
+    const rawLines = Array.isArray(o.lines)
+      ? o.lines
+      : Array.isArray(o.items)
+      ? o.items
+      : [];
+    const lines =
+      rawLines.length > 0
+        ? rawLines.map((l, idx) => ({
+            id: String(l.lineId || l.sku || `${o.orderId}-${idx}`),
+            name: String(l.name || l.ten || l.productName || "Sản phẩm"),
+            size: l.size ? String(l.size) : undefined,
+            colorName: l.colorName || l.mau ? String(l.colorName || l.mau) : undefined,
+            qty: Number(l.quantity ?? l.qty ?? 1),
+            price: Number(l.unitPrice ?? l.price ?? 0),
+          }))
+        : rawSubtotal > 0
+        ? [{ id: `${o.orderId}-summary`, name: "Tổng sản phẩm đơn hàng", qty: 1, price: rawSubtotal }]
+        : [];
+    const shipperLabel = o.carrierName
+      ? `${o.carrierName}${o.externalTrackingCode ? ` (${o.externalTrackingCode})` : ""}`
+      : o.shipper && o.shipper !== "Chưa phân công"
+      ? o.shipper
+      : o.shipperId
+      ? `Shipper ${o.shipperId}`
+      : channel === "TAI_QUAY_POS"
+      ? "Bán tại quầy"
+      : "Chưa bàn giao";
+    const noteEntries = o.orderNote
+      ? o.orderNote
+          .split(" | ")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+    return {
+      id: o.orderId,
+      date: o.createdAt || new Date().toISOString(),
+      channel,
+      customer: o.recipientName || "Khách hàng",
+      phone: o.phone || "—",
+      address: o.address || "",
+      shipper: shipperLabel,
+      carrierName: o.carrierName || null,
+      externalTrackingCode: o.externalTrackingCode || null,
+      orderNote: o.orderNote || null,
+      status: (o.status || "CHO_XAC_NHAN") as AdminOrderStatus,
+      paymentStatus: o.paymentStatus,
+      paymentMethod: o.paymentMethod,
+      paid: o.paymentStatus === "DA_THANH_TOAN",
+      hasPodPhoto: Boolean(o.hasPodPhoto || o.podPhotoUrl),
+      podPhotoUrl: o.podPhotoUrl || null,
+      collectedViaVietQr: Boolean(o.collectedViaVietQr),
+      settlementStatus: o.settlementStatus || "",
+      lines,
+      shippingFee: rawShipping,
+      discount: rawDiscount,
+      history: [
+        o.createdAt ? `Khởi tạo đơn lúc ${o.createdAt}` : "Đơn hàng khởi tạo",
+        ...noteEntries,
+      ],
+    };
+  };
+
   // Sync Orders from MySQL
   const loadOrders = async () => {
     setLoadingOrders(true);
     try {
-      const data = await api<
-        Array<{
-          orderId: string;
-          createdAt: string;
-          channel: string;
-          recipientName: string;
-          phone: string;
-          address: string;
-          shipperId?: string;
-          status: string;
-          paymentStatus: string;
-          paymentMethod?: string;
-          hasPodPhoto?: boolean;
-          podPhotoUrl?: string | null;
-          collectedViaVietQr?: boolean;
-          settlementStatus?: string;
-          discount?: number;
-          subtotal?: number;
-          collectAmount?: number;
-        }>
-      >("/staff/orders?page=0&size=100");
-      if (Array.isArray(data) && data.length > 0) {
-        const mapped: AdminOrder[] = data.map((o) => {
-          const rawSubtotal = Number(o.subtotal || o.collectAmount || 0);
-          const rawDiscount = Number(o.discount || 0);
-          return {
-            id: o.orderId,
-            date: o.createdAt || new Date().toISOString(),
-            channel: o.channel === "TAI_QUAY_POS" ? "TAI_QUAY_POS" : "ONLINE_APP",
-            customer: o.recipientName || "Khách hàng",
-            phone: o.phone || "—",
-            address: o.address || "Nhận tại quầy",
-            shipper: o.shipperId ? `Shipper ${o.shipperId}` : "Chưa bàn giao",
-            status: (o.status || "CHO_XAC_NHAN") as AdminOrderStatus,
-            paymentStatus: o.paymentStatus,
-            paymentMethod: o.paymentMethod,
-            paid: o.paymentStatus === "DA_THANH_TOAN",
-            hasPodPhoto: Boolean(o.hasPodPhoto || o.podPhotoUrl),
-            podPhotoUrl: o.podPhotoUrl || null,
-            collectedViaVietQr: Boolean(o.collectedViaVietQr),
-            settlementStatus: o.settlementStatus || "",
-            lines: [
-              {
-                name: "Sản phẩm đơn hàng",
-                qty: 1,
-                price: rawSubtotal > 0 ? rawSubtotal : rawDiscount,
-              },
-            ],
-            discount: rawDiscount,
-            history: [o.createdAt ? `Khởi tạo đơn lúc ${o.createdAt}` : "Đơn hàng khởi tạo"],
-          };
-        });
-        setOrders(mapped);
+      const data = await api<RawStaffOrder[]>("/staff/orders?page=0&size=100");
+      if (Array.isArray(data)) {
+        setOrders(data.map(mapStaffOrderToAdminOrder));
       }
     } catch (err) {
       console.warn("Could not fetch real orders:", err);
@@ -418,9 +478,10 @@ export function AdminOperations({
           quantity: number;
           used: number;
           expiresAt: string;
+          status?: string;
         }>
       >("/admin/promotions");
-      if (Array.isArray(data) && data.length > 0) {
+      if (Array.isArray(data)) {
         const mapped: AdminVoucher[] = data.map((p) => ({
           code: p.code,
           name: p.name,
@@ -436,6 +497,7 @@ export function AdminOperations({
           quantity: Number(p.quantity || 0),
           used: Number(p.used || 0),
           expires: (p.expiresAt || "").split("T")[0] || "2026-12-31",
+          status: p.status,
         }));
         setVouchers(mapped);
       }
@@ -499,66 +561,16 @@ export function AdminOperations({
   useEffect(() => {
     let active = true;
 
-    api<AdminCustomer[]>("/admin/users?role=CUSTOMER")
+    api<AdminCustomer[]>("/admin/users?role=ALL_CUSTOMERS")
       .then((data) => {
         if (active && Array.isArray(data)) setCustomers(data);
       })
       .catch(() => {});
 
-    api<
-      Array<{
-        orderId: string;
-        createdAt: string;
-        channel: string;
-        recipientName: string;
-        phone: string;
-        address: string;
-        shipperId?: string;
-        status: string;
-        paymentStatus: string;
-        paymentMethod?: string;
-        hasPodPhoto?: boolean;
-        podPhotoUrl?: string | null;
-        collectedViaVietQr?: boolean;
-        settlementStatus?: string;
-        discount?: number;
-        subtotal?: number;
-        collectAmount?: number;
-      }>
-    >("/staff/orders?page=0&size=100")
+    api<RawStaffOrder[]>("/staff/orders?page=0&size=100")
       .then((data) => {
-        if (!active || !Array.isArray(data) || data.length === 0) return;
-        const mapped: AdminOrder[] = data.map((o) => {
-          const rawSubtotal = Number(o.subtotal || o.collectAmount || 0);
-          const rawDiscount = Number(o.discount || 0);
-          return {
-            id: o.orderId,
-            date: o.createdAt || new Date().toISOString(),
-            channel: o.channel === "TAI_QUAY_POS" ? "TAI_QUAY_POS" : "ONLINE_APP",
-            customer: o.recipientName || "Khách hàng",
-            phone: o.phone || "—",
-            address: o.address || "Nhận tại quầy",
-            shipper: o.shipperId ? `Shipper ${o.shipperId}` : "Chưa bàn giao",
-            status: (o.status || "CHO_XAC_NHAN") as AdminOrderStatus,
-            paymentStatus: o.paymentStatus,
-            paymentMethod: o.paymentMethod,
-            paid: o.paymentStatus === "DA_THANH_TOAN",
-            hasPodPhoto: Boolean(o.hasPodPhoto || o.podPhotoUrl),
-            podPhotoUrl: o.podPhotoUrl || null,
-            collectedViaVietQr: Boolean(o.collectedViaVietQr),
-            settlementStatus: o.settlementStatus || "",
-            lines: [
-              {
-                name: "Sản phẩm đơn hàng",
-                qty: 1,
-                price: rawSubtotal > 0 ? rawSubtotal : rawDiscount,
-              },
-            ],
-            discount: rawDiscount,
-            history: [o.createdAt ? `Khởi tạo đơn lúc ${o.createdAt}` : "Đơn hàng khởi tạo"],
-          };
-        });
-        setOrders(mapped);
+        if (!active || !Array.isArray(data)) return;
+        setOrders(data.map(mapStaffOrderToAdminOrder));
       })
       .catch(() => {});
 
@@ -573,10 +585,11 @@ export function AdminOperations({
         quantity: number;
         used: number;
         expiresAt: string;
+        status?: string;
       }>
     >("/admin/promotions")
       .then((data) => {
-        if (!active || !Array.isArray(data) || data.length === 0) return;
+        if (!active || !Array.isArray(data)) return;
         const mapped: AdminVoucher[] = data.map((p) => ({
           code: p.code,
           name: p.name,
@@ -592,6 +605,7 @@ export function AdminOperations({
           quantity: Number(p.quantity || 0),
           used: Number(p.used || 0),
           expires: (p.expiresAt || "").split("T")[0] || "2026-12-31",
+          status: p.status,
         }));
         setVouchers(mapped);
       })
@@ -790,7 +804,8 @@ export function AdminOperations({
 
   const todayStr = new Date().toISOString().slice(0, 10);
   const getVoucherStatus = (v: AdminVoucher) => {
-    if (v.expires < todayStr) return "HET_HAN";
+    if (v.status === "TAM_DUNG") return "TAM_DUNG";
+    if (v.status === "KET_THUC" || v.expires < todayStr) return "HET_HAN";
     if (v.used >= v.quantity) return "HET_LUOT";
     return "DANG_DIEN_RA";
   };
@@ -1175,6 +1190,7 @@ export function AdminOperations({
             >
               <option value="ALL">Tất cả trạng thái</option>
               <option value="DANG_DIEN_RA">Đang diễn ra</option>
+              <option value="TAM_DUNG">Tạm dừng</option>
               <option value="HET_LUOT">Hết lượt</option>
               <option value="HET_HAN">Hết hạn</option>
             </select>
@@ -1219,10 +1235,12 @@ export function AdminOperations({
                           tone={
                             vStatus === "DANG_DIEN_RA"
                               ? "success"
+                              : vStatus === "TAM_DUNG"
+                              ? "warning"
                               : "neutral"
                           }
                         >
-                          {vnLabel(vStatus)}
+                          {vStatus === "TAM_DUNG" ? "Tạm dừng" : vnLabel(vStatus)}
                         </Badge>
                       </td>
                     </tr>
@@ -1920,14 +1938,25 @@ export function AdminOperations({
               )}
 
             <div className="space-y-2 border-y border-border py-3">
-              {selected.lines.map((l) => (
-                <div key={l.name} className="flex justify-between gap-3 text-sm">
+              {selected.lines.map((l, idx) => (
+                <div
+                  key={l.id || `${l.name}-${l.size || ""}-${l.colorName || ""}-${idx}`}
+                  className="flex justify-between gap-3 text-sm"
+                >
                   <span>
                     {l.qty} × {l.name}
+                    {l.size || l.colorName
+                      ? ` (${[l.size, l.colorName].filter(Boolean).join(" · ")})`
+                      : ""}
                   </span>
                   <span className="font-mono">{vnd(l.qty * l.price)}</span>
                 </div>
               ))}
+              {(selected.shippingFee ?? 0) > 0 && (
+                <p className="text-right text-xs text-muted-foreground">
+                  Phí vận chuyển {vnd(selected.shippingFee ?? 0)}
+                </p>
+              )}
               <p className="text-right text-xs text-muted-foreground">
                 Giảm giá {vnd(selected.discount)}
               </p>
@@ -1977,6 +2006,7 @@ export function AdminOperations({
               <textarea
                 className={`${inputClass} h-20 py-2`}
                 value={address}
+                placeholder={selected.channel === "TAI_QUAY_POS" ? "Nhận tại quầy" : ""}
                 disabled={
                   selected.channel === "TAI_QUAY_POS" ||
                   ["DA_HUY", "HOAN_TAT"].includes(selected.status)
@@ -2065,17 +2095,18 @@ export function AdminOperations({
                 Hủy đơn
               </Button>
               <Button
-                disabled={!address.trim()}
+                disabled={selected.channel !== "TAI_QUAY_POS" && !address.trim()}
                 onClick={async () => {
                   if (!note.trim()) {
                     setError("Nhập giải trình cho thay đổi / khiếu nại.");
                     return;
                   }
+                  const nextAddress = selected.channel === "TAI_QUAY_POS" ? "" : address.trim();
                   try {
                     await api(`/admin/orders/${selected.id}`, "PATCH", {
                       recipientName: selected.customer,
                       phone: selected.phone,
-                      address: address.trim(),
+                      address: nextAddress,
                       note: note.trim(),
                     });
                     setOrders(
@@ -2083,7 +2114,7 @@ export function AdminOperations({
                         o.id === selected.id
                           ? {
                               ...o,
-                              address: address.trim(),
+                              address: nextAddress,
                               history: [...o.history, `Chủ shop cập nhật: ${note.trim()}`],
                             }
                           : o
@@ -2111,14 +2142,16 @@ export function AdminOperations({
           title={`Xác nhận hủy ${selected.id}?`}
           detail={`Lý do: ${note}. ${
             selected.paid
-              ? "Đơn đã thanh toán: ghi nhận yêu cầu hoàn tiền, không hoàn tiền thật."
+              ? "Đơn đã thanh toán: sau khi hủy, đơn sẽ chuyển sang chờ Chủ shop xác nhận hoàn tiền cho khách."
               : "Đơn chưa thanh toán."
           }`}
           danger
           close={() => setCancel(false)}
           confirm={async () => {
             try {
-              await api("/admin/orders/" + selected.id + "/cancel", "POST");
+              await api("/admin/orders/" + selected.id + "/cancel", "POST", {
+                reason: note.trim(),
+              });
             } catch (error) {
               pushToast({ tone: "error", title: error instanceof Error ? error.message : "Không thể hủy đơn." });
               return;
@@ -2132,7 +2165,7 @@ export function AdminOperations({
                       history: [
                         ...o.history,
                         `Hủy bởi chủ shop: ${note}`,
-                        ...(o.paid ? ["Chờ xử lý hoàn tiền mô phỏng"] : []),
+                        ...(o.paid ? ["Chờ Chủ shop xác nhận hoàn tiền"] : []),
                       ],
                     }
                   : o

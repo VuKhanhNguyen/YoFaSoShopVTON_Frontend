@@ -1047,7 +1047,7 @@ export function PosTerminal() {
     setPanel("stock");
     setLoadingStock(true);
     try {
-      const res = await api<any[]>("/staff/inventory/low-stock?threshold=20&limit=30");
+      const res = await api<any[]>("/staff/inventory/low-stock?threshold=20&size=30");
       if (Array.isArray(res)) setStockLowList(res);
     } catch (err: any) {
       pushToast({ tone: "error", title: "Không tải được danh sách tồn thấp", detail: err?.message });
@@ -2323,7 +2323,12 @@ export function PosTerminal() {
                     <tbody>
                       {stockLowList.map((p) => (
                         <tr key={p.variantId || p.sku} className="border-b border-border hover:bg-muted/30">
-                          <td className="p-3 font-mono font-bold">{p.sku}</td>
+                          <td className="p-3">
+                            <div className="font-mono font-bold">{p.sku}</div>
+                            {p.productName && (
+                              <div className="mt-0.5 text-[11px] text-muted-foreground">{p.productName}</div>
+                            )}
+                          </td>
                           <td className="p-3">
                             Size {p.size} · {p.colorName}
                           </td>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ACCOUNTS, useAuth } from "@/lib/auth";
+import { ROLE_META, useAuth } from "@/lib/auth";
 import { ProfileModal } from "@/components/admin/profile-modal";
 import { api } from "@/lib/api";
 
@@ -69,7 +69,7 @@ export function RoleSwitcher() {
   }, [user]);
 
   if (!user) return null;
-  const acc = ACCOUNTS[user.role] ?? ACCOUNTS.ROLE_SHOP_ADMIN;
+  const acc = ROLE_META[user.role] ?? ROLE_META.ROLE_SHOP_ADMIN;
 
   return (
     <>

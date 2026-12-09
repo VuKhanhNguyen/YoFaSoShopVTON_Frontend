@@ -141,10 +141,22 @@ interface ExecutiveAiSummary {
   cached?: boolean;
 }
 
+function formatLocalIsoDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function parseLocalIsoDate(iso: string): Date {
+  const [y, m, day] = iso.split("-").map(Number);
+  return new Date(y || new Date().getFullYear(), (m || 1) - 1, day || 1);
+}
+
 function isoDateDaysAgo(daysAgo: number): string {
   const d = new Date();
   d.setDate(d.getDate() - daysAgo);
-  return d.toISOString().slice(0, 10);
+  return formatLocalIsoDate(d);
 }
 
 export function Finance() {
@@ -189,7 +201,7 @@ export function Finance() {
     const today = isoDateDaysAgo(0);
     if (period === "today") return { from: today, to: today };
     if (period === "week") return { from: isoDateDaysAgo(6), to: today };
-    if (period === "month") return { from: isoDateDaysAgo(29), to: today };
+    if (period === "month") return { from: `${today.slice(0, 7)}-01`, to: today };
     if (period === "custom") return { from: start || undefined, to: end || undefined };
     return { from: undefined, to: undefined };
   }, [period, start, end]);
@@ -263,12 +275,12 @@ export function Finance() {
 
     if (period === "week") {
       // 2) Tab "7 ngày qua": 7 mốc từ Ngày 1 đến Ngày 7 (14 chấm tròn cho 2 đường)
-      const baseDate = new Date(latestDateStr);
+      const baseDate = parseLocalIsoDate(latestDateStr);
       const days = [];
       for (let i = 6; i >= 0; i--) {
         const d = new Date(baseDate);
         d.setDate(d.getDate() - i);
-        const dateStr = d.toISOString().slice(0, 10);
+        const dateStr = formatLocalIsoDate(d);
         const dayNumber = 7 - i; // 1 đến 7
         const found = dailyList.find((item) => item.day === dateStr);
         const onlineVal = Number(found?.online || 0);
@@ -286,7 +298,7 @@ export function Finance() {
 
     if (period === "month") {
       // 3) Tab "tháng này": từng ngày trong tháng (tự động tính 28, 29, 30 hoặc 31 ngày)
-      const baseDate = new Date(latestDateStr);
+      const baseDate = parseLocalIsoDate(latestDateStr);
       const year = baseDate.getFullYear();
       const month = baseDate.getMonth() + 1; // 1-12
       const totalDays = new Date(year, month, 0).getDate(); // Số ngày thực tế của tháng
