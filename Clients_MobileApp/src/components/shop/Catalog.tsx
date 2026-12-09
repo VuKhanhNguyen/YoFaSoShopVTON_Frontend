@@ -15,7 +15,6 @@ import { Ionicons } from "@expo/vector-icons";
 import { api } from "@/lib/api";
 import type { Page, Product } from "@/lib/models";
 import { Colors, Radii } from "@/constants/theme";
-import { SAN_PHAM_MOCK } from "@/lib/catalog-data";
 import { Sheet } from "./ui";
 import { ShirtIcon, PantsSkirtIcon, DressIcon } from "./FashionIcons";
 import { ShopHeader } from "./ShopHeader";
@@ -144,80 +143,12 @@ export const Catalog = memo(function Catalog({
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [hasMore, setHasMore] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Fallback mock items if backend offline
-  const getMockFilteredItems = useCallback(
-    (pageNum: number): { items: UnifiedProduct[]; total: number } => {
-      let filtered = SAN_PHAM_MOCK.filter((p) => {
-        if (selectedCategory !== "all" && p.loai !== selectedCategory) return false;
-        if (search) {
-          const needle = search.toLowerCase();
-          if (
-            !p.tenSanPham.toLowerCase().includes(needle) &&
-            !p.maSanPham.toLowerCase().includes(needle)
-          ) {
-            return false;
-          }
-        }
-        if (selectedColor) {
-          const hasColor = p.bienThe.some(
-            (b) =>
-              b.tenMau.toLowerCase().includes(selectedColor.toLowerCase()) ||
-              b.maMauHex === selectedColor
-          );
-          if (!hasColor) return false;
-        }
-        if (selectedFit && p.formDang !== selectedFit) return false;
-        if (selectedPattern && p.hoaTiet !== selectedPattern) return false;
-        if (appliedPriceRange) {
-          if (p.giaBan < appliedPriceRange[0] || p.giaBan > appliedPriceRange[1]) {
-            return false;
-          }
-        }
-        return true;
-      });
-
-      const mockTotal = filtered.length;
-      const pageSize = 20;
-      const paged = filtered.slice(pageNum * pageSize, (pageNum + 1) * pageSize);
-
-      const mapped = paged.map((p, i) => {
-        const colorDots = p.bienThe.map((b) => ({ hex: b.maMauHex, name: b.tenMau }));
-        const hasDiscount = i % 2 === 0;
-        const originalPrice = hasDiscount ? Math.round(p.giaBan * 1.25) : undefined;
-        const discountPercent = hasDiscount ? 20 : undefined;
-        const skuNumber = String(i + 1).padStart(4, "0");
-        const sku = `YFS-${
-          p.loai === "upper_body" ? "UB" : p.loai === "lower_body" ? "LB" : "DR"
-        }-${skuNumber}`;
-
-        return {
-          id: p.maSanPham,
-          name: p.tenSanPham,
-          material: p.chatLieu || "Thời trang thiết kế YoFaSo",
-          price: p.giaBan,
-          originalPrice,
-          hasDiscount,
-          discountPercent,
-          sku,
-          avgRating: 0,
-          reviewCount: 0,
-          soldCount: 0,
-          image: p.hinhAnh,
-          vtonCategory: p.loai,
-          colorSwatches: colorDots,
-          isMock: true,
-        };
-      });
-
-      return { items: mapped, total: mockTotal };
-    },
-    [search, selectedCategory, selectedColor, selectedFit, selectedPattern, appliedPriceRange]
-  );
-
-  // Fetch Catalog data (Full paginated feed)
+  // Fetch Catalog data (Full paginated feed from real database)
   const fetchProducts = useCallback(
     async (targetPage: number, isRefresh = false) => {
+      setLoadError(null);
       if (targetPage === 0) {
         setLoading(true);
       } else {
@@ -257,15 +188,17 @@ export const Catalog = memo(function Catalog({
           setTotalCount(0);
           setHasMore(false);
         }
-      } catch {
-        const mockResult = getMockFilteredItems(targetPage);
+      } catch (err) {
+        setLoadError(
+          err instanceof Error && err.message
+            ? err.message
+            : "Không thể tải danh sách sản phẩm từ máy chủ."
+        );
         if (targetPage === 0 || isRefresh) {
-          setItems(mockResult.items);
-        } else {
-          setItems((prev) => [...prev, ...mockResult.items]);
+          setItems([]);
+          setTotalCount(0);
         }
-        setTotalCount(mockResult.total);
-        setHasMore((targetPage + 1) * 20 < mockResult.total);
+        setHasMore(false);
       } finally {
         setLoading(false);
         setLoadingMore(false);
@@ -282,7 +215,6 @@ export const Catalog = memo(function Catalog({
       appliedPriceRange,
       priceBoundMax,
       sortOption,
-      getMockFilteredItems,
     ]
   );
 
@@ -525,11 +457,35 @@ export const Catalog = memo(function Catalog({
         ListEmptyComponent={
           !loading ? (
             <View style={st.emptyBox}>
-              <Ionicons name="shirt-outline" size={40} color={Colors.textMuted} />
-              <Text style={st.emptyTitle}>Không tìm thấy sản phẩm phù hợp</Text>
-              <Text style={st.emptySub}>
-                Không có thiết kế nào khớp với các bộ lọc bạn đã chọn. Thử đổi danh mục hoặc đặt lại bộ lọc.
+              <Ionicons
+                name={loadError ? "cloud-offline-outline" : "shirt-outline"}
+                size={40}
+                color={Colors.textMuted}
+              />
+              <Text style={st.emptyTitle}>
+                {loadError ? "Không thể tải danh sách sản phẩm" : "Không tìm thấy sản phẩm phù hợp"}
               </Text>
+              <Text style={st.emptySub}>
+                {loadError ||
+                  "Không có thiết kế nào khớp với các bộ lọc bạn đã chọn. Thử đổi danh mục hoặc đặt lại bộ lọc."}
+              </Text>
+              {loadError ? (
+                <ScalePressable
+                  onPress={() => {
+                    setPage(0);
+                    fetchProducts(0, true);
+                  }}
+                  style={{
+                    marginTop: 14,
+                    paddingHorizontal: 20,
+                    paddingVertical: 10,
+                    borderRadius: Radii.full,
+                    backgroundColor: Colors.primary,
+                  }}
+                >
+                  <Text style={{ color: "#FFFFFF", fontSize: 13, fontWeight: "700" }}>Thử lại</Text>
+                </ScalePressable>
+              ) : null}
             </View>
           ) : (
             <ProductGridSkeleton count={6} stagger />

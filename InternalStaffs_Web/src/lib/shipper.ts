@@ -133,11 +133,11 @@ export function completeDelivery(
   return { ...stop, status: "HOAN_TAT", soLanGiao: stop.soLanGiao + 1, podPhoto };
 }
 
-/** Giao thất bại: tăng SoLanGiao; đủ 3 lần hoặc khách từ chối → hoàn trả. */
+/** Giao thất bại: khớp backend — đủ 3 lần hoặc khách từ chối → hoàn trả ngay; ngược lại tăng SoLanGiao và hẹn giao lại. */
 export function failDelivery(stop: Stop, lyDo: FailReason): Stop {
-  const soLanGiao = stop.soLanGiao + 1;
-  const status: ShipStatus =
-    soLanGiao >= MAX_ATTEMPTS || lyDo === "TU_CHOI_NHAN" ? "HOAN_TRA" : "HEN_LAI";
+  const shouldReturn = stop.soLanGiao >= MAX_ATTEMPTS || lyDo === "TU_CHOI_NHAN";
+  const soLanGiao = shouldReturn ? stop.soLanGiao : stop.soLanGiao + 1;
+  const status: ShipStatus = shouldReturn ? "HOAN_TRA" : "HEN_LAI";
   return { ...stop, soLanGiao, status, lyDo };
 }
 

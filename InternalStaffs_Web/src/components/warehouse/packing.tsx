@@ -172,7 +172,7 @@ export function PackingStation({
       try {
         await api(`/staff/orders/${order.id}/pack`, "POST");
         pushToast({ tone: "success", title: `Đã đóng gói đơn #${order.id} thành công!` });
-        clearOrderId();
+        setOrder((prev) => (prev ? { ...prev, status: "DANG_DONG_GOI" } : prev));
         clearScanned();
         onRefresh?.();
       } catch (e: unknown) {
@@ -183,6 +183,15 @@ export function PackingStation({
       }
     }
     setShowWaybill(true);
+  };
+
+  const closeWaybill = () => {
+    setShowWaybill(false);
+    if (order?.status === "DANG_DONG_GOI") {
+      clearOrderId();
+      setOrder(null);
+      setDone(false);
+    }
   };
 
   const printWaybill = async () => {
@@ -475,7 +484,13 @@ export function PackingStation({
       )}
 
       {/* Waybill A6 modal */}
-      <Dialog open={showWaybill} onOpenChange={setShowWaybill}>
+      <Dialog
+        open={showWaybill}
+        onOpenChange={(open) => {
+          if (!open) closeWaybill();
+          else setShowWaybill(true);
+        }}
+      >
         <DialogContent className="max-w-md">
           <DialogTitle>Tem vận đơn A6 (100×150mm)</DialogTitle>
           <DialogDescription>
@@ -483,7 +498,7 @@ export function PackingStation({
           </DialogDescription>
           {order && <Waybill order={order} />}
           <div className="flex justify-end gap-2 border-t border-border pt-3">
-            <Button variant="outline" onClick={() => setShowWaybill(false)}>
+            <Button variant="outline" onClick={closeWaybill}>
               Đóng
             </Button>
             <Button disabled={downloading} onClick={() => void printWaybill()} className="gap-2">

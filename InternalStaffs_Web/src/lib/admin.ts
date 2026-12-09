@@ -14,6 +14,9 @@ export interface AdminOrder {
   phone: string;
   address: string;
   shipper: string;
+  carrierName?: string | null;
+  externalTrackingCode?: string | null;
+  orderNote?: string | null;
   status: AdminOrderStatus;
   paid: boolean;
   paymentStatus?: string;
@@ -22,16 +25,17 @@ export interface AdminOrder {
   podPhotoUrl?: string | null;
   collectedViaVietQr?: boolean;
   settlementStatus?: string;
-  lines: { name: string; qty: number; price: number }[];
+  lines: { id?: string; name: string; size?: string; colorName?: string; qty: number; price: number }[];
+  shippingFee?: number;
   discount: number;
   history: string[];
 }
 
-export function adminOrderTotal(order: Pick<AdminOrder, "lines" | "discount">) {
-  return Math.max(
-    0,
-    order.lines.reduce((sum, line) => sum + line.qty * line.price, 0) - order.discount
-  );
+export function adminOrderTotal(
+  order: Pick<AdminOrder, "lines" | "discount"> & { shippingFee?: number }
+) {
+  const subtotal = order.lines.reduce((sum, line) => sum + line.qty * line.price, 0);
+  return Math.max(0, subtotal + (order.shippingFee ?? 0) - order.discount);
 }
 
 export type VoucherKind = "PERCENT" | "FIXED" | "SHIPPING";
@@ -46,6 +50,7 @@ export interface AdminVoucher {
   quantity: number;
   used: number;
   expires: string;
+  status?: string;
 }
 
 export function voucherError(v: AdminVoucher, existing: AdminVoucher[] = []) {

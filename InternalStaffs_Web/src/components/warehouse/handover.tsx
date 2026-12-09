@@ -170,6 +170,16 @@ function Handover({
     "",
     { userId: user?.code },
   );
+  const [useSharedTracking, setUseSharedTracking] = usePersistedState<boolean>(
+    "wh:handover-shared-tracking",
+    false,
+    { userId: user?.code },
+  );
+  const [trackingByOrder, setTrackingByOrder, { clear: clearTrackingMap }] = usePersistedState<Record<string, string>>(
+    "wh:handover-tracking-map",
+    {},
+    { userId: user?.code },
+  );
   const [code, setCode] = useState("");
   const [scanned, setScanned, { clear: clearScanned }] = usePersistedState<string[]>(
     "wh:handover-scanned",
@@ -215,11 +225,28 @@ function Handover({
   const toggleCandidate = (id: string) => {
     setLastBatchInfo(null);
     setError("");
-    setScanned((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+    setScanned((prev) => {
+      if (prev.includes(id)) {
+        setTrackingByOrder((m) => {
+          if (!(id in m)) return m;
+          const next = { ...m };
+          delete next[id];
+          return next;
+        });
+        return prev.filter((x) => x !== id);
+      }
+      return [...prev, id];
+    });
   };
 
   const removeFromBatch = (id: string) => {
     setScanned((prev) => prev.filter((x) => x !== id));
+    setTrackingByOrder((m) => {
+      if (!(id in m)) return m;
+      const next = { ...m };
+      delete next[id];
+      return next;
+    });
   };
 
   const scan = async (explicitRaw?: string) => {
@@ -289,6 +316,10 @@ function Handover({
   const scannedOrders = ready.filter((o) => scanned.includes(o.id));
   const shipperInfo = shippers.find((s) => s.id === shipper) ?? shippers[0];
   const carrierInfo = carriers.find((c) => c.id === carrierId) ?? carriers[0];
+  const getTrackingForOrder = (id: string) =>
+    (useSharedTracking ? externalTrackingCode : (trackingByOrder[id] ?? "")).trim();
+  const allCarrierTrackingsFilled =
+    scannedOrders.length > 0 && scannedOrders.every((o) => Boolean(getTrackingForOrder(o.id)));
 
   const confirm = async () => {
     if (scannedOrders.length === 0) return;
@@ -298,23 +329,51 @@ function Handover({
         setError("Vui lòng chọn đối tác vận chuyển.");
         return;
       }
-      if (!externalTrackingCode.trim()) {
-        setError("Vui lòng nhập mã vận đơn của hãng (VD: GHN123456) trước khi bàn giao.");
-        return;
+      if (useSharedTracking) {
+        if (!externalTrackingCode.trim()) {
+          setError("Vui lòng nhập số phiếu gửi nhà xe chung trước khi bàn giao.");
+          return;
+        }
+      } else {
+        const missing = scannedOrders.filter((o) => !(trackingByOrder[o.id] ?? "").trim());
+        if (missing.length > 0) {
+          setError(
+            `Vui lòng nhập mã vận đơn riêng cho từng kiện: ${missing.map((m) => `#${m.id}`).join(", ")}`,
+          );
+          return;
+        }
+        const seen = new Set<string>();
+        const dups = new Set<string>();
+        for (const o of scannedOrders) {
+          const codeVal = (trackingByOrder[o.id] ?? "").trim().toUpperCase();
+          if (seen.has(codeVal)) dups.add(codeVal);
+          else seen.add(codeVal);
+        }
+        if (dups.size > 0) {
+          setError(
+            `Phát hiện mã vận đơn bị trùng (${Array.from(dups).join(", ")}). Mỗi kiện 3PL cần mã riêng; nếu gửi chung 1 phiếu nhà xe, hãy bật tùy chọn gộp chung ở bước 1.`,
+          );
+          return;
+        }
       }
     }
     setSaving(true);
     setError("");
     const failed: string[] = [];
+    const succeededIds: string[] = [];
+    let firstSucceededCode = "";
     let successCount = 0;
     for (const o of scannedOrders) {
       try {
+        const orderTracking = getTrackingForOrder(o.id);
         const body =
           handoverMode === "carrier"
-            ? { carrierId, externalTrackingCode: externalTrackingCode.trim() }
+            ? { carrierId, externalTrackingCode: orderTracking }
             : { shipperId: shipper };
         await api(`/staff/orders/${o.id}/assign`, "POST", body);
         successCount++;
+        succeededIds.push(o.id);
+        if (!firstSucceededCode && orderTracking) firstSucceededCode = orderTracking;
       } catch (e: unknown) {
         failed.push(o.id);
         pushToast({
@@ -326,14 +385,28 @@ function Handover({
     setSaving(false);
     if (failed.length === 0) {
       clearScanned();
-      if (handoverMode === "carrier") clearTrackingCode();
+      if (handoverMode === "carrier") {
+        clearTrackingMap();
+        if (useSharedTracking) clearTrackingCode();
+      }
     } else {
       setScanned(failed);
+      if (handoverMode === "carrier" && succeededIds.length > 0) {
+        setTrackingByOrder((prev) => {
+          const next = { ...prev };
+          for (const sid of succeededIds) delete next[sid];
+          return next;
+        });
+      }
     }
     if (successCount > 0) {
       const targetName =
         handoverMode === "carrier"
-          ? `${carrierInfo?.name || carrierId} (MVĐ: ${externalTrackingCode.trim()})`
+          ? useSharedTracking
+            ? `${carrierInfo?.name || carrierId} (Phiếu chung: ${externalTrackingCode.trim()})`
+            : successCount === 1 && firstSucceededCode
+              ? `${carrierInfo?.name || carrierId} (MVĐ: ${firstSucceededCode})`
+              : `${carrierInfo?.name || carrierId} (${successCount} mã vận đơn riêng)`
           : shipperInfo?.name || shipper;
       const msg = `Đã bàn giao ${successCount} kiện cho ${targetName} — trạng thái chuyển sang Đang giao hàng.`;
       setLastBatchInfo(msg);
@@ -362,7 +435,7 @@ function Handover({
     setUpdating3plId(orderId);
     try {
       await api(`/staff/orders/${encodeURIComponent(orderId)}/delivery-failed`, "POST", {
-        reason: "KHACH_TU_CHOI",
+        reason: "TU_CHOI_NHAN",
         note: "Đối tác vận chuyển báo hoàn hàng về kho YoFaSo.",
       });
       pushToast({ tone: "warning", title: `Đã ghi nhận hoàn đơn #${orderId} về kho` });
@@ -501,17 +574,40 @@ function Handover({
                 ))}
               </div>
             )}
-            <div>
-              <label className="text-xs font-semibold text-foreground" htmlFor="wh-ext-tracking">
-                Mã vận đơn đối tác / Số phiếu gửi xe (bắt buộc)
+            <div className="space-y-2 rounded-lg border border-border bg-surface-muted/40 p-3">
+              <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-foreground">
+                <input
+                  type="checkbox"
+                  checked={useSharedTracking}
+                  onChange={(e) => {
+                    setUseSharedTracking(e.target.checked);
+                    setError("");
+                  }}
+                  className="h-4 w-4 accent-[var(--color-primary)]"
+                />
+                Gộp chung 1 số phiếu gửi nhà xe cho cả lô
               </label>
-              <input
-                id="wh-ext-tracking"
-                value={externalTrackingCode}
-                onChange={(e) => setExternalTrackingCode(e.target.value.toUpperCase())}
-                placeholder="VD: GHN88492011, VTP9920183 hoặc XE-MT-01..."
-                className="mt-1 h-11 w-full rounded-md border border-border bg-background px-3 font-mono text-sm outline-none focus:border-primary"
-              />
+              {useSharedTracking ? (
+                <div>
+                  <label className="text-xs font-semibold text-foreground" htmlFor="wh-ext-tracking">
+                    Số phiếu gửi nhà xe chung cho cả lô (bắt buộc)
+                  </label>
+                  <input
+                    id="wh-ext-tracking"
+                    value={externalTrackingCode}
+                    onChange={(e) => {
+                      setExternalTrackingCode(e.target.value.toUpperCase());
+                      setError("");
+                    }}
+                    placeholder="VD: XE-MT-01, PHIEU-NH-2026..."
+                    className="mt-1 h-11 w-full rounded-md border border-border bg-background px-3 font-mono text-sm outline-none focus:border-primary"
+                  />
+                </div>
+              ) : (
+                <p className="text-[11px] text-muted-foreground">
+                  Mỗi kiện giao qua GHN / GHTK / Viettel Post có 1 mã vận đơn riêng — nhập trực tiếp ở từng kiện trong lô bên dưới. Chỉ bật gộp chung khi gửi nhiều kiện chung 1 phiếu nhà xe.
+                </p>
+              )}
             </div>
           </div>
         )}
@@ -636,7 +732,10 @@ function Handover({
           {scannedOrders.length > 0 && (
             <button
               type="button"
-              onClick={() => setScanned([])}
+              onClick={() => {
+                setScanned([]);
+                clearTrackingMap();
+              }}
               className="ml-auto inline-flex items-center gap-1 rounded-md px-2 py-1 font-sans text-xs font-semibold text-destructive hover:bg-danger-subtle"
             >
               <Trash2 className="h-3.5 w-3.5" /> Xóa danh sách chọn
@@ -653,11 +752,25 @@ function Handover({
                   key={o.id}
                   className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-sm hover:bg-surface-muted/60"
                 >
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <span className="font-mono font-bold text-foreground">#{o.id}</span>
                     <span className="ml-2 font-medium text-foreground">{o.receiver}</span>
                     <p className="truncate text-xs text-muted-foreground">{o.address}</p>
                   </div>
+                  {handoverMode === "carrier" && !useSharedTracking && (
+                    <input
+                      type="text"
+                      aria-label={`Mã vận đơn riêng đơn ${o.id}`}
+                      value={trackingByOrder[o.id] ?? ""}
+                      onChange={(e) => {
+                        const v = e.target.value.toUpperCase();
+                        setTrackingByOrder((m) => ({ ...m, [o.id]: v }));
+                        setError("");
+                      }}
+                      placeholder="Nhập MVĐ riêng (VD: GHN8849...)"
+                      className="h-9 w-full sm:w-56 rounded-md border border-border bg-background px-2.5 font-mono text-xs outline-none focus:border-primary"
+                    />
+                  )}
                   <div className="flex items-center gap-3">
                     <span className="font-mono text-sm font-semibold">
                       {o.cod > 0 ? vnd(o.cod) : "0 đ"}
@@ -702,7 +815,7 @@ function Handover({
           disabled={
             scannedOrders.length === 0 ||
             saving ||
-            (handoverMode === "internal" ? !shipper : !carrierId || !externalTrackingCode.trim())
+            (handoverMode === "internal" ? !shipper : !carrierId || !allCarrierTrackingsFilled)
           }
           onClick={() => void confirm()}
           className="h-14 w-full gap-2 text-sm sm:text-base font-bold"
@@ -1008,7 +1121,7 @@ function ReturnIntake({
           </h3>
           <p className="mt-1 rounded-md bg-warning-subtle px-3 py-2 text-xs font-medium text-warning">
             Trạng thái hiện tại: <b>{vnLabel(orderDetail.status)}</b> · Ghi chú:{" "}
-            “{orderDetail.cancelReason || "Shipper chuyển hoàn về kho"}”
+            “{orderDetail.orderNote || orderDetail.cancelReason || "Chuyển hoàn về kho"}”
           </p>
           {orderDetail.lines && orderDetail.lines.length > 0 && (
             <p className="mt-2 text-xs text-muted-foreground">

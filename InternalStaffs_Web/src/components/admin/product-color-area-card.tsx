@@ -152,11 +152,17 @@ export function ProductColorAreaCard({
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-4">
         <div className="flex items-start gap-4">
           <div className="relative h-24 w-20 shrink-0 overflow-hidden rounded-lg border border-border bg-canvas">
-            <img
-              src={area.originalUrl}
-              alt={`Ảnh sản phẩm màu ${area.colorName}`}
-              className="h-full w-full object-cover"
-            />
+            {area.originalUrl ? (
+              <img
+                src={area.originalUrl}
+                alt={`Ảnh sản phẩm màu ${area.colorName}`}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <div className="flex h-full w-full items-center justify-center px-1 text-center text-[10px] text-muted-foreground">
+                Chưa có ảnh
+              </div>
+            )}
             {area.cover && (
               <span className="absolute inset-x-0 bottom-0 bg-primary/90 py-0.5 text-center text-[10px] font-semibold text-primary-foreground">
                 Ảnh bìa

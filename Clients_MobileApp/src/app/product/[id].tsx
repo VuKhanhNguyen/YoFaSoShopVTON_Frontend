@@ -24,9 +24,7 @@ import { useSession } from "@/lib/session";
 import { type Product, type Review, type Row } from "@/lib/models";
 import { Colors, Fonts, Radii, Shadows } from "@/constants/theme";
 import {
-  SAN_PHAM_MOCK,
   formatVND,
-  tonKho,
   vtonHint,
 } from "@/lib/catalog-data";
 import { Sheet } from "@/components/shop/ui";
@@ -126,12 +124,7 @@ export default function ProductDetailScreen() {
   const cartState = useResource<Row[]>("/cart");
   const reviewsState = useResource<Review[]>(`/catalog/products/${encodeURIComponent(id)}/reviews`);
 
-  // Fallback to mock product
-  const mockItem =
-    SAN_PHAM_MOCK.find((p) => p.maSanPham === id) || SAN_PHAM_MOCK[0];
-
   const p = state.data;
-  const isMock = !p || Boolean(mockItem && mockItem.maSanPham === id && (!p.variants || p.variants.length === 0));
 
   const [activeSlide, setActiveSlide] = useState(0);
   const [selectedColorIndex, setSelectedColorIndex] = useState(0);
@@ -179,9 +172,9 @@ export default function ProductDetailScreen() {
 
   const galleryRef = useRef<ScrollView>(null);
 
-  // Group colors from backend variants or fallback mock
+  // Group colors from backend variants
   const colorOptions: { name: string; hex: string; sku: string }[] = [];
-  if (!isMock && p?.variants && p.variants.length > 0) {
+  if (p?.variants && p.variants.length > 0) {
     const seen = new Set<string>();
     p.variants.forEach((v) => {
       const key = v.colors || v.colorName;
@@ -206,39 +199,30 @@ export default function ProductDetailScreen() {
         }
       });
     }
-  } else {
-    mockItem.bienThe.forEach((b, idx) => {
-      colorOptions.push({
-        name: b.tenMau,
-        hex: b.maMauHex,
-        sku: `YFS-${mockItem.loai === "upper_body" ? "UB" : mockItem.loai === "lower_body" ? "LB" : "DR"}-014${idx + 1}`,
-      });
-    });
   }
 
   // Active color option
   const activeColor = colorOptions[selectedColorIndex] || colorOptions[0] || { name: "Màu chuẩn", hex: "#000000", sku: "" };
 
   // Set default size guide tab based on category and name
-  const productCategory = !isMock && p?.vtonCategory ? p.vtonCategory : mockItem.loai;
-  const isMen = (!isMock && p?.name && (p.name.toLowerCase().includes("nam") || p.name.toLowerCase().includes("quý ông"))) || false;
+  const productCategory = p?.vtonCategory || "upper_body";
+  const isMen = Boolean(
+    p?.gender === "NAM" ||
+      (p?.name && (p.name.toLowerCase().includes("nam") || p.name.toLowerCase().includes("quý ông"))),
+  );
 
   // Candidate sizes based on gender / product
   const baseSizes = isMen
     ? ["S", "M", "L", "XL", "XXL"]
     : ["XS", "S", "M", "L", "XL"];
-  const extraSizes = !isMock && p?.variants
+  const extraSizes = p?.variants
     ? Array.from(new Set(p.variants.map((v) => v.size))).filter((s) => !baseSizes.includes(s))
     : [];
   const displayedSizes = [...baseSizes, ...extraSizes];
 
   // Check if a size is available for the currently selected color
   const isSizeAvailable = (size: string) => {
-    if (isMock) {
-      const currentMock = mockItem.bienThe[selectedColorIndex] ?? mockItem.bienThe[0];
-      return tonKho(currentMock, size as any) > 0;
-    }
-    if (!p?.variants || p.variants.length === 0) return true;
+    if (!p?.variants || p.variants.length === 0) return false;
     return p.variants.some(
       (v) =>
         matchColor(v.colors, activeColor.hex) &&
@@ -265,7 +249,7 @@ export default function ProductDetailScreen() {
 
   // Build gallery slides with color metadata for Bidirectional Sync (Requirement 8)
   const gallerySlides: GallerySlideItem[] = [];
-  if (!isMock && p?.images && p.images.length > 0) {
+  if (p?.images && p.images.length > 0) {
     p.images.forEach((img) => {
       const url = publicUrl(img.originalUrl);
       const matchedColor = colorOptions.find(
@@ -282,72 +266,62 @@ export default function ProductDetailScreen() {
         isModel: isModelPhoto,
       });
     });
-  } else {
-    // Mock gallery setup
-    gallerySlides.push({
-      uri: mockItem.hinhAnh,
-      colorHex: mockItem.bienThe[0]?.maMauHex,
-      colorName: mockItem.bienThe[0]?.tenMau,
-      sku: colorOptions[0]?.sku,
-      isModel: false,
-    });
-    if (mockItem.hinhAnhPhu) {
-      mockItem.hinhAnhPhu.forEach((img) =>
-        gallerySlides.push({ uri: img, isModel: false })
-      );
-    }
-    mockItem.bienThe.forEach((b, idx) => {
-      if (b.hinhAnh && b.hinhAnh.length > 0) {
-        gallerySlides.push({
-          uri: b.hinhAnh[0],
-          colorHex: b.maMauHex,
-          colorName: b.tenMau,
-          sku: colorOptions[idx]?.sku,
-          isModel: false,
-        });
-      }
-      if (b.anhNguoiMau && b.anhNguoiMau.length > 0) {
-        gallerySlides.push({
-          uri: b.anhNguoiMau[0],
-          colorHex: b.maMauHex,
-          colorName: b.tenMau,
-          sku: colorOptions[idx]?.sku,
-          isModel: true,
-        });
-      }
-    });
+  } else if (p?.coverUrl) {
+    gallerySlides.push({ uri: publicUrl(p.coverUrl), isModel: true });
   }
 
-  // Active SKU: dynamically reflects current active color and size
-  const productName = !isMock && p ? p.name : mockItem.tenSanPham;
-  const productPrice = !isMock && p?.minPrice ? p.minPrice : mockItem.giaBan;
-  const originalPrice = !isMock && p?.originalPrice ? p.originalPrice : Math.round(productPrice * 1.25);
-  const hasDiscount = (!isMock && p?.hasDiscount) || true;
-  const discountPercent = (!isMock && p?.discountPercent) || 22;
-  const productDesc = !isMock && p?.description ? p.description : mockItem.moTa;
-  const productMaterial = !isMock && p?.material ? p.material : mockItem.chatLieu;
-
   // Active SKU derived strictly from active color + active size (never silently fallback to another size!)
-  const exactVariant = !isMock && p?.variants
+  const exactVariant = p?.variants
     ? p.variants.find((v) => matchColor(v.colors, activeColor.hex) && v.size === effectiveSize) ?? null
     : null;
   const currentVariantByOption = exactVariant;
 
-  const activeSku = currentVariantByOption?.sku || activeColor.sku || `YFS-PR-${id}`;
+  // Real DB pricing & discount (active variant first, then product minPrice/originalPrice — zero fake markup)
+  const productName = p?.name || "";
+  const variantPrice =
+    currentVariantByOption?.price != null ? Number(currentVariantByOption.price) : null;
+  const variantSalePrice =
+    currentVariantByOption?.salePrice != null ? Number(currentVariantByOption.salePrice) : null;
+  const variantDiscounted =
+    variantPrice != null &&
+    variantSalePrice != null &&
+    variantSalePrice > 0 &&
+    variantSalePrice < variantPrice;
+  const productPrice = currentVariantByOption
+    ? variantDiscounted
+      ? variantSalePrice!
+      : (variantPrice ?? Number(p?.minPrice ?? 0))
+    : Number(p?.minPrice ?? 0);
+  const originalPrice = currentVariantByOption
+    ? variantDiscounted
+      ? variantPrice
+      : null
+    : p?.hasDiscount && p?.originalPrice
+    ? Number(p.originalPrice)
+    : null;
+  const hasDiscount = Boolean(originalPrice != null && originalPrice > productPrice);
+  const discountPercent =
+    hasDiscount && originalPrice ? Math.round((1 - productPrice / originalPrice) * 100) : 0;
+  const productDesc = p?.description || "";
+  const productMaterial = p?.material || "";
+  const productSpecs = [
+    p?.material ? `Chất liệu: ${p.material}` : null,
+    p?.fit ? `Phom dáng: ${p.fit}` : null,
+    p?.pattern ? `Họa tiết: ${p.pattern}` : null,
+    p?.length ? `Chiều dài: ${p.length}` : null,
+    p?.waist ? `Kiểu cạp: ${p.waist}` : null,
+  ].filter((item): item is string => Boolean(item));
 
-  const currentMockVariant = mockItem.bienThe[selectedColorIndex] ?? mockItem.bienThe[0];
-  const stock = !isMock
-    ? (currentVariantByOption ? Number(currentVariantByOption.stock ?? 0) : 0)
-    : currentMockVariant
-    ? tonKho(currentMockVariant, effectiveSize as any)
-    : 8;
+  const activeSku = currentVariantByOption?.sku || activeColor.sku || p?.sku || `YFS-${id}`;
+
+  const stock = currentVariantByOption ? Number(currentVariantByOption.stock ?? 0) : 0;
   const maxQty = Math.min(9999, Math.max(0, stock));
   const activeVariantId = currentVariantByOption?.variantId || activeSku;
   const inCartQty =
     cartState.data?.find((r) => String(r.variantId) === String(activeVariantId))
       ? Number(cartState.data.find((r) => String(r.variantId) === String(activeVariantId))?.quantity || 0)
       : 0;
-  const isSoldOut = stock <= 0 || (!isMock && !currentVariantByOption);
+  const isSoldOut = stock <= 0 || !currentVariantByOption;
   const atMaxStock = !isSoldOut && inCartQty >= maxQty;
 
   const cartCount =
@@ -485,6 +459,46 @@ export default function ProductDetailScreen() {
             <Ionicons name="chevron-back" size={20} color={Colors.primary} />
           </ScalePressable>
         </View>
+      </View>
+    );
+  }
+
+  if (!p) {
+    return (
+      <View style={[st.container, { justifyContent: "center", alignItems: "center", paddingHorizontal: 28 }]}>
+        <Stack.Screen options={{ headerShown: false }} />
+        <View style={st.topFloatingBar}>
+          <ScalePressable
+            accessibilityRole="button"
+            accessibilityLabel="Quay lại"
+            activeScale={0.9}
+            hitSlop={6}
+            onPress={() => router.back()}
+            style={st.floatingCircleBtn}
+          >
+            <Ionicons name="chevron-back" size={20} color={Colors.primary} />
+          </ScalePressable>
+        </View>
+        <Ionicons name="alert-circle-outline" size={44} color={Colors.textMuted} />
+        <Text style={{ marginTop: 12, fontSize: 16, fontWeight: "700", color: Colors.primary, textAlign: "center" }}>
+          Không thể tải thông tin sản phẩm
+        </Text>
+        <Text style={{ marginTop: 6, fontSize: 13, color: Colors.textSecondary, textAlign: "center", lineHeight: 20 }}>
+          {state.error || "Sản phẩm không tồn tại hoặc đã ngừng kinh doanh."}
+        </Text>
+        <ScalePressable
+          accessibilityRole="button"
+          onPress={() => state.reload()}
+          style={{
+            marginTop: 18,
+            paddingHorizontal: 22,
+            paddingVertical: 11,
+            borderRadius: Radii.full,
+            backgroundColor: Colors.primary,
+          }}
+        >
+          <Text style={{ color: "#FFFFFF", fontSize: 13, fontWeight: "700" }}>Thử lại</Text>
+        </ScalePressable>
       </View>
     );
   }
@@ -762,9 +776,9 @@ export default function ProductDetailScreen() {
               >
                 {productDesc}
               </Text>
-              {mockItem.chiTiet && descExpanded && (
+              {productSpecs.length > 0 && descExpanded && (
                 <View style={st.bulletList}>
-                  {mockItem.chiTiet.map((item, idx) => (
+                  {productSpecs.map((item, idx) => (
                     <View key={idx} style={st.bulletRow}>
                       <View style={st.bulletDot} />
                       <Text style={st.bulletText}>{item}</Text>

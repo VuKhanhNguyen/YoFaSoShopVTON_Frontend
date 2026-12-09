@@ -293,7 +293,7 @@ export function Governance({
         setStaffList(data);
       }
     } catch (err) {
-      console.warn("Could not load real staff, fallback to mock:", err);
+      console.warn("Could not load staff list:", err);
     } finally {
       setLoadingStaff(false);
     }
@@ -619,10 +619,13 @@ export function Governance({
         serviceAreas: editRoleId === "VT005" ? editServiceAreas.trim() : "",
       });
 
-      // 2. Update role
-      await api(`/admin/users/${editTarget.userId}/roles`, "PUT", {
-        roleIds: [editRoleId],
-      });
+      // 2. Update role only when changed (avoids 409 SELF_CHANGE_FORBIDDEN on admin self-edit)
+      const currentRoleId = editTarget.roles?.[0]?.roleId || "";
+      if (editRoleId && editRoleId !== currentRoleId) {
+        await api(`/admin/users/${editTarget.userId}/roles`, "PUT", {
+          roleIds: [editRoleId],
+        });
+      }
 
       log(`Cập nhật hồ sơ nhân sự @${editTarget.username}`, `Cập nhật thông tin & vai trò`);
       pushToast({ tone: "success", title: `Đã cập nhật nhân sự @${editTarget.username}` });
