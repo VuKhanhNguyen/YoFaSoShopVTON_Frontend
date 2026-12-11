@@ -18,8 +18,8 @@ import { AuditReport } from "@/components/warehouse/audit";
 type Tab = "pick" | "pack" | "handover" | "audit";
 
 const TABS: { k: Tab; l: string; shortLabel: string; icon: typeof Package }[] = [
-  { k: "pick", l: "Điều phối & Pick List", shortLabel: "Nhặt hàng", icon: ClipboardList },
-  { k: "pack", l: "Đóng gói & In tem A6", shortLabel: "Đóng gói", icon: Package },
+  { k: "pick", l: "Điều phối & Lấy hàng", shortLabel: "Lấy hàng", icon: ClipboardList },
+  { k: "pack", l: "Đóng gói & In tem", shortLabel: "Đóng gói", icon: Package },
   { k: "handover", l: "Bàn giao & Hoàn kho", shortLabel: "Bàn giao", icon: Truck },
   { k: "audit", l: "Kiểm kê & Báo cáo", shortLabel: "Kiểm kê", icon: ClipboardCheck },
 ];
@@ -94,7 +94,7 @@ export function WarehouseFulfillment() {
             onClick={() => setTab("pick")}
             className="rounded-full bg-warning-subtle px-2.5 py-0.5 font-mono font-bold text-warning hover:opacity-85"
           >
-            {waitingPick} đơn chờ nhặt
+            {waitingPick} đơn chờ lấy hàng
           </button>
           <button
             type="button"
@@ -134,7 +134,7 @@ export function WarehouseFulfillment() {
       <main className="mx-auto w-full max-w-6xl flex-1 space-y-4 p-3.5 sm:space-y-5 sm:p-6">
         <PwaInstallBanner
           title="Cài đặt App Kho & bật thông báo đơn mới"
-          subtitle="Đi nhặt hàng theo kệ bằng điện thoại, quét camera SKU & nhận báo hàng hoàn tức thì"
+          subtitle="Đi lấy hàng theo kệ bằng điện thoại, quét camera SKU & nhận báo hàng hoàn tức thì"
         />
 
         {/* Dải 3 ô KPI Hành động trên Mobile PWA (thay thế các pill trên Header) */}

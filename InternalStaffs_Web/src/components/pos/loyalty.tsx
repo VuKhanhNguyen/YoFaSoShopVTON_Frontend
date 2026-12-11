@@ -217,7 +217,7 @@ export function Loyalty({
           <div className="flex flex-col gap-2 sm:flex-row">
             <Input
               aria-label="Họ và tên khách vãng lai"
-              placeholder="Nhập họ và tên khách hàng (VD: Nguyễn Minh Anh)"
+              placeholder="Nhập họ và tên khách hàng"
               value={walkInName}
               onChange={(e) => setWalkInName(e.target.value)}
               onKeyDown={(e) => {
@@ -235,7 +235,7 @@ export function Loyalty({
               className="h-11 shrink-0 gap-1.5 px-4 text-xs font-bold"
             >
               {creatingWalkIn ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserPlus className="h-4 w-4" />}
-              Tạo Khách vãng lai &amp; Gán
+              Thêm khách hàng
             </Button>
           </div>
         </section>

@@ -65,9 +65,12 @@ export interface DonHang {
   ngayDat: number;
   lines: OrderLineItem[];
   maKhuyenMai?: string;
-  phuongThuc: "COD" | "VIETQR" | "DIEM_THUONG";
+  phuongThuc: "COD" | "VIETQR";
   trangThai: TrangThaiDonHang;
   tongTien: number;
+  carrierName?: string | null;
+  carrierPhone?: string | null;
+  externalTrackingCode?: string | null;
 }
 
 export type LoaiThongBao =

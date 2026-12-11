@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   Alert,
+  Clipboard,
   Image,
   Linking,
   Modal,
@@ -66,6 +67,15 @@ export default function OrderDetailScreen() {
   const [podModalVisible, setPodModalVisible] = useState(false);
   const [webPodUri, setWebPodUri] = useState<string | null>(null);
   const [podLoadFailed, setPodLoadFailed] = useState(false);
+
+  const handleCopyTrackingCode = (code: string) => {
+    if (Platform.OS === "web") {
+      navigator.clipboard?.writeText(code);
+    } else {
+      Clipboard.setString(code);
+    }
+    setToast(`Đã sao chép mã vận đơn ${code}`);
+  };
 
   const handleDownloadQr = async () => {
     if (!id) return;
@@ -465,9 +475,55 @@ export default function OrderDetailScreen() {
               </Text>
             )}
             {Boolean(o?.externalTrackingCode) && (
-              <Text style={{ fontFamily: "Mono", fontSize: 13, color: Colors.textSecondary }}>
-                Mã vận đơn: {String(o?.externalTrackingCode)}
-              </Text>
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                  paddingHorizontal: 10,
+                  paddingVertical: 8,
+                  borderRadius: Radii.sm,
+                  backgroundColor: Colors.canvas,
+                  borderWidth: 1,
+                  borderColor: Colors.borderHairline,
+                }}
+              >
+                <Text
+                  selectable
+                  style={{ flex: 1, fontFamily: "Mono", fontSize: 13, color: Colors.primary }}
+                >
+                  Mã vận đơn: {String(o?.externalTrackingCode)}
+                </Text>
+                <Pressable
+                  onPress={() => handleCopyTrackingCode(String(o?.externalTrackingCode))}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 4,
+                    paddingHorizontal: 10,
+                    paddingVertical: 5,
+                    borderRadius: Radii.sm,
+                    backgroundColor: Colors.primary,
+                  }}
+                >
+                  <Ionicons name="copy-outline" size={13} color={Colors.canvas} />
+                  <Text style={{ fontSize: 11.5, fontFamily: "JakartaSemiBold", color: Colors.canvas }}>
+                    Sao chép
+                  </Text>
+                </Pressable>
+              </View>
+            )}
+            {Boolean(o?.carrierPhone) && (
+              <Pressable
+                onPress={() => void Linking.openURL(`tel:${String(o?.carrierPhone).replace(/\s+/g, "")}`)}
+                style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2 }}
+              >
+                <Ionicons name="call-outline" size={14} color={Colors.champagneDeep} />
+                <Text style={{ fontFamily: "JakartaSemiBold", fontSize: 12.5, color: Colors.champagneDeep }}>
+                  Hotline đối tác: {String(o?.carrierPhone)}
+                </Text>
+              </Pressable>
             )}
           </View>
         )}
@@ -669,9 +725,7 @@ export default function OrderDetailScreen() {
             const voucherOrComboDiscount = Math.max(0, totalDiscount - ptsDiscount);
             const pm = String(o?.paymentMethod || "");
             const pmLabel =
-              pm === "DIEM_THUONG"
-                ? "Thanh toán bằng điểm thưởng"
-                : pm === "COD_VIETQR_KHI_NHAN"
+              pm === "COD_VIETQR_KHI_NHAN"
                 ? "COD - VietQR khi nhận"
                 : pm.includes("VIETQR")
                 ? "Chuyển khoản VietQR"

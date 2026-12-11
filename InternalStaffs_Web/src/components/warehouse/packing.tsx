@@ -69,6 +69,7 @@ export function PackingStation({
   const [camStep2, setCamStep2] = useState(false);
   const scanRef = useRef<HTMLInputElement>(null);
   const [code, setCode] = useState("");
+  const [qtyDrafts, setQtyDrafts] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (!order && orderId && packable.length > 0) {
@@ -427,13 +428,45 @@ export function PackingStation({
                             </Button>
                           )}
                           <input
-                            type="number"
-                            min={1}
-                            max={l.qty}
+                            type="text"
+                            inputMode="numeric"
                             aria-label={`Số lượng đã đếm ${l.barcode}`}
-                            value={got}
-                            onChange={(e) => adjustLineQty(l, Number(e.target.value))}
-                            className="h-9 w-16 rounded-md border border-border bg-surface text-center font-mono text-xs font-bold"
+                            value={qtyDrafts[l.barcode] !== undefined ? qtyDrafts[l.barcode] : String(got)}
+                            onFocus={(e) => {
+                              setQtyDrafts((prev) => ({ ...prev, [l.barcode]: String(got) }));
+                              e.currentTarget.select();
+                            }}
+                            onChange={(e) => {
+                              const cleaned = e.target.value.replace(/[^0-9]/g, "");
+                              setQtyDrafts((prev) => ({ ...prev, [l.barcode]: cleaned }));
+                            }}
+                            onBlur={(e) => {
+                              const raw = e.currentTarget.value.trim();
+                              setQtyDrafts((prev) => {
+                                const next = { ...prev };
+                                delete next[l.barcode];
+                                return next;
+                              });
+                              if (!raw) return;
+                              const parsed = Number.parseInt(raw, 10);
+                              if (!Number.isFinite(parsed)) return;
+                              adjustLineQty(l, Math.max(1, Math.min(l.qty, parsed)));
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                e.currentTarget.blur();
+                              } else if (e.key === "Escape") {
+                                e.preventDefault();
+                                setQtyDrafts((prev) => {
+                                  const next = { ...prev };
+                                  delete next[l.barcode];
+                                  return next;
+                                });
+                                e.currentTarget.blur();
+                              }
+                            }}
+                            className="h-9 w-16 rounded-md border border-border bg-surface text-center font-mono text-xs font-bold outline-none focus:border-accent"
                           />
                           {!full && (
                             <Button
@@ -477,7 +510,7 @@ export function PackingStation({
               className="mt-4 h-14 w-full gap-2 text-sm sm:text-base font-bold"
             >
               <CheckCircle2 className="h-5 w-5" />
-              HOÀN TẤT ĐÓNG HỘP &amp; IN TEM VẬN ĐƠN A6 — {progress.done}/{progress.total}
+              HOÀN TẤT ĐÓNG GÓI &amp; IN TEM VẬN ĐƠN — {progress.done}/{progress.total}
             </Button>
           </div>
         </div>

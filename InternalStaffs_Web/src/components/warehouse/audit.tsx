@@ -493,7 +493,7 @@ export function AuditReport({ onRefresh }: { onRefresh?: () => void }) {
             ))}
           </div>
           <p className="mt-3 text-xs text-muted-foreground">
-            Số liệu tự động đối soát từ sổ cái biến động kho BienDongKho và bảng tồn kho BienTheSanPham.
+            Số liệu tự động đối soát từ sổ cái biến động kho.
           </p>
         </section>
 

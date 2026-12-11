@@ -382,9 +382,7 @@ export async function exportReceiptPdf(order: Order): Promise<string> {
   drawSummaryRow("TỔNG THANH TOÁN", vnd(totalDue), "#0f172a", true, 26);
 
   const methodLabel =
-    order.method === "POINTS"
-      ? "Thanh toán bằng điểm thưởng"
-      : order.method === "CASH"
+    order.method === "CASH"
       ? "Tiền mặt tại quầy"
       : order.method === "QR"
       ? "VietQR Napas247"
@@ -469,7 +467,7 @@ export async function exportPickListPdf(orders: WhOrder[], groups: PickGroup[]):
 
   ctx.fillStyle = "#0f172a";
   ctx.font = `700 34px ${FONT_SANS}`;
-  ctx.fillText("PHIẾU NHẶT HÀNG TỔNG HỢP (PICK LIST)", W / 2, y);
+  ctx.fillText("PHIẾU LẤY HÀNG TỔNG HỢP (PICK LIST)", W / 2, y);
   y += 46;
   ctx.fillStyle = "#475569";
   ctx.font = `500 20px ${FONT_MONO}`;
@@ -558,7 +556,7 @@ export async function exportPickListPdf(orders: WhOrder[], groups: PickGroup[]):
   ctx.textAlign = "center";
   ctx.fillStyle = "#0f172a";
   ctx.font = `700 21px ${FONT_SANS}`;
-  ctx.fillText("NHÂN VIÊN NHẶT HÀNG", col1, y);
+  ctx.fillText("NHÂN VIÊN LẤY HÀNG", col1, y);
   ctx.fillText("TỔ TRƯỞNG ĐIỀU PHỐI KHO", col2, y);
   y += 30;
   ctx.fillStyle = "#64748b";

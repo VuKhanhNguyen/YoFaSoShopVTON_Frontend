@@ -100,14 +100,18 @@ export function PosTerminal() {
 
   // 2. Real Data from Backend
   const [categories, setCategories] = useState<
-    { categoryId: string; name: string; parentId: string | null }[]
+    { categoryId: string; name: string; parentId: string | null; productCount?: number }[]
   >([]);
   const [activeRootGroup, setActiveRootGroup] = useState<string>("ALL");
   const [subCategoryOpen, setSubCategoryOpen] = useState<boolean>(false);
   const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
   const [products, setProducts] = useState<any[]>([]);
+  const [productsTotal, setProductsTotal] = useState<number>(0);
   const [loadingProducts, setLoadingProducts] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const fetchSeqRef = useRef(0);
+  const [qtyDrafts, setQtyDrafts] = useState<Record<string, string>>({});
+  const [pointInputDraft, setPointInputDraft] = useState<string | null>(null);
 
   // Category horizontal slider (mouse drag + arrows + wheel)
   const categorySliderRef = useRef<HTMLDivElement>(null);
@@ -302,15 +306,16 @@ export function PosTerminal() {
   // 1. Fetch Categories from Database
   const fetchCategories = useCallback(async () => {
     try {
-      const res = await api<Array<{ categoryId: string; name: string; parentId?: string | null }>>(
-        "/catalog/categories"
-      );
+      const res = await api<
+        Array<{ categoryId: string; name: string; parentId?: string | null; productCount?: number }>
+      >("/catalog/categories");
       if (Array.isArray(res)) {
         setCategories(
           res.map((c) => ({
             categoryId: String(c.categoryId),
             name: String(c.name),
             parentId: c.parentId ? String(c.parentId) : null,
+            productCount: c.productCount != null ? Number(c.productCount) : undefined,
           }))
         );
       }
@@ -379,6 +384,24 @@ export function PosTerminal() {
     () => subCategoriesByGroup[activeRootGroup] ?? allSubCategories,
     [subCategoriesByGroup, activeRootGroup, allSubCategories]
   );
+
+  const allRootProductTotal = useMemo(() => {
+    if (rootCategories.length > 0 && rootCategories.some((r) => typeof r.productCount === "number")) {
+      return rootCategories.reduce((sum, r) => sum + Number(r.productCount ?? 0), 0);
+    }
+    return productsTotal;
+  }, [rootCategories, productsTotal]);
+
+  const activeGroupProductTotal = useMemo(() => {
+    if (searchQuery.trim()) return productsTotal;
+    if (selectedCategory !== activeRootGroup) {
+      const cat = categories.find((c) => c.categoryId === selectedCategory);
+      if (typeof cat?.productCount === "number") return cat.productCount;
+    }
+    if (activeRootGroup === "ALL") return allRootProductTotal;
+    const root = rootCategories.find((r) => r.categoryId === activeRootGroup);
+    return typeof root?.productCount === "number" ? root.productCount : productsTotal;
+  }, [searchQuery, productsTotal, selectedCategory, activeRootGroup, categories, allRootProductTotal, rootCategories]);
 
   const updateCategoryScrollArrows = useCallback(() => {
     const el = categorySliderRef.current;
@@ -473,22 +496,45 @@ export function PosTerminal() {
     el.scrollBy({ left: direction * step, behavior: "smooth" });
   }, []);
 
-  // 2. Fetch Products from Database (Public Catalog API from Mobile App)
+  // 2. Fetch Products from Database (Public Catalog API from Mobile App, phân trang đầy đủ <=100/trang)
   const fetchProducts = useCallback(async (catId = selectedCategory, q = searchQuery) => {
+    const seq = ++fetchSeqRef.current;
     setLoadingProducts(true);
     try {
-      const params = new URLSearchParams();
-      params.set("limit", "100");
-      if (catId && catId !== "ALL") params.set("categoryId", catId);
-      if (q.trim()) params.set("q", q.trim());
-      const res = await api<{ items: any[]; total: number }>(`/catalog/products?${params.toString()}`);
-      if (res && Array.isArray(res.items)) {
-        setProducts(res.items);
+      const buildUrl = (page: number) => {
+        const params = new URLSearchParams();
+        params.set("limit", "100");
+        params.set("page", String(page));
+        if (catId && catId !== "ALL") params.set("categoryId", catId);
+        if (q.trim()) params.set("q", q.trim());
+        return `/catalog/products?${params.toString()}`;
+      };
+      const first = await api<{ items: any[]; total: number }>(buildUrl(0));
+      if (seq !== fetchSeqRef.current) return;
+      if (first && Array.isArray(first.items)) {
+        let allItems = [...first.items];
+        const total = Number(first.total ?? allItems.length);
+        if (total > allItems.length) {
+          const totalPages = Math.min(10, Math.ceil(total / 100));
+          const rest = await Promise.all(
+            Array.from({ length: totalPages - 1 }, (_, i) =>
+              api<{ items: any[]; total: number }>(buildUrl(i + 1)).catch(() => null)
+            )
+          );
+          if (seq !== fetchSeqRef.current) return;
+          for (const pageRes of rest) {
+            if (pageRes && Array.isArray(pageRes.items)) {
+              allItems = allItems.concat(pageRes.items);
+            }
+          }
+        }
+        setProducts(allItems);
+        setProductsTotal(total);
       }
     } catch (e) {
       console.error("Failed to fetch products:", e);
     } finally {
-      setLoadingProducts(false);
+      if (seq === fetchSeqRef.current) setLoadingProducts(false);
     }
   }, [selectedCategory, searchQuery]);
 
@@ -852,6 +898,12 @@ export function PosTerminal() {
 
   // Adjust quantity
   const setQty = (variantIdentifier: string, delta: number) => {
+    setQtyDrafts((prev) => {
+      if (!(variantIdentifier in prev)) return prev;
+      const next = { ...prev };
+      delete next[variantIdentifier];
+      return next;
+    });
     setDon((ds) =>
       ds
         .map((d) => {
@@ -866,8 +918,56 @@ export function PosTerminal() {
     );
   };
 
+  // Set exact quantity typed from keyboard (clamped to [1, stock])
+  const commitExactQty = (variantIdentifier: string, rawText: string) => {
+    setQtyDrafts((prev) => {
+      if (!(variantIdentifier in prev)) return prev;
+      const next = { ...prev };
+      delete next[variantIdentifier];
+      return next;
+    });
+    const trimmed = rawText.trim();
+    if (!trimmed) return;
+    const parsed = Number.parseInt(trimmed, 10);
+    if (!Number.isFinite(parsed) || parsed < 1) {
+      notify("Số lượng tối thiểu là 1 (nhấn nút Xóa để bỏ sản phẩm).", false);
+      return;
+    }
+    const target = don.find((d) => (d.variantId || d.maQuanLy) === variantIdentifier);
+    if (!target) return;
+    const maxTon = Math.max(1, target.ton ?? 99);
+    const clamped = Math.min(maxTon, parsed);
+    if (parsed > maxTon) {
+      notify(`Tồn kho khả dụng chỉ còn ${maxTon} sản phẩm cho ${target.ten}.`, false);
+    }
+    if (clamped !== target.soLuong) {
+      setDon((ds) =>
+        ds.map((d) => ((d.variantId || d.maQuanLy) === variantIdentifier ? { ...d, soLuong: clamped } : d))
+      );
+    }
+  };
+
+  const flushPendingQtyDrafts = (): Dong[] => {
+    const entries = Object.entries(qtyDrafts);
+    if (entries.length === 0) return don;
+    const nextLines = don.map((d) => {
+      const id = d.variantId || d.maQuanLy;
+      const draft = qtyDrafts[id];
+      if (draft === undefined) return d;
+      const parsed = Number.parseInt(draft.trim(), 10);
+      if (!Number.isFinite(parsed) || parsed < 1) return d;
+      const maxTon = Math.max(1, d.ton ?? 99);
+      return { ...d, soLuong: Math.min(maxTon, parsed) };
+    });
+    setQtyDrafts({});
+    setDon(nextLines);
+    return nextLines;
+  };
+
   // Reset order
   const resetOrder = (msg: string) => {
+    setQtyDrafts({});
+    setPointInputDraft(null);
     setDon([]);
     setCustomerId(null);
     setCustomer(null);
@@ -884,11 +984,12 @@ export function PosTerminal() {
 
   // Park current order (Lưu tạm đơn)
   const parkOrder = () => {
-    if (!don.length) return;
+    const flushedLines = flushPendingQtyDrafts();
+    if (!flushedLines.length) return;
     const newDraft = {
       id: `TMP-${Date.now().toString().slice(-4)}`,
       time: new Date().toLocaleTimeString("vi-VN"),
-      lines: don,
+      lines: flushedLines,
       customer,
       voucher,
       sessionId: o2oSessionId,
@@ -901,6 +1002,7 @@ export function PosTerminal() {
 
   // Restore parked order
   const restoreParkedOrder = (draft: (typeof parkedOrders)[0]) => {
+    setQtyDrafts({});
     setDon(draft.lines);
     setCustomer(draft.customer);
     setCustomerId(draft.customer?.id ?? null);
@@ -919,7 +1021,8 @@ export function PosTerminal() {
       notify("Ca làm việc chưa mở", false);
       return;
     }
-    if (!don.length) {
+    const flushedLines = flushPendingQtyDrafts();
+    if (!flushedLines.length) {
       notify("Giỏ hàng đang trống", false);
       return;
     }
@@ -932,7 +1035,6 @@ export function PosTerminal() {
     const effectiveSessionId = o2oSessionId || don.find((d) => d.sessionId)?.sessionId || undefined;
     const effectiveVoucher = birthdayActive ? "BIRTHDAY15" : voucher || undefined;
     const isZeroTotal = tt <= 0;
-    const isPointsOnly = isZeroTotal && pointsUsed > 0;
     const payload = {
       items: don.map((d) => ({
         variantId: d.variantId || d.maQuanLy,
@@ -945,9 +1047,7 @@ export function PosTerminal() {
       useLoyaltyPoints: Boolean(customerId && useLoyaltyPoints && pointsUsed > 0),
       redeemPoints: pointsUsed > 0 ? pointsUsed : undefined,
       cashReceived: isZeroTotal ? 0 : tendered,
-      paymentMethod: isPointsOnly
-        ? "DIEM_THUONG"
-        : isZeroTotal
+      paymentMethod: isZeroTotal
         ? "TIEN_MAT_TAI_QUAY"
         : method === "CASH"
         ? "TIEN_MAT_TAI_QUAY"
@@ -973,7 +1073,7 @@ export function PosTerminal() {
         customerName: customer?.name ?? "Khách tại quầy",
         customerPhone: customer?.phone ?? "",
         cashierId: user?.name || "Thu ngân",
-        method: isPointsOnly ? "POINTS" : isZeroTotal ? "CASH" : method,
+        method: isZeroTotal ? "CASH" : method,
         tendered: isZeroTotal ? 0 : tendered,
         total: Number(res.total ?? tt),
         status: "HOAN_TAT",
@@ -1426,7 +1526,12 @@ export function PosTerminal() {
                 className="h-8 rounded-full px-3.5 text-xs shrink-0 gap-1.5"
               >
                 <span>
-                  Tất cả{allSubCategories.length > 0 ? ` (${allSubCategories.length})` : ""}
+                  Tất cả
+                  {activeRootGroup === "ALL" && searchQuery.trim()
+                    ? ` (${productsTotal})`
+                    : allRootProductTotal > 0
+                    ? ` (${allRootProductTotal})`
+                    : ""}
                 </span>
                 {activeRootGroup === "ALL" && subCategoryOpen ? (
                   <ChevronUp className="h-3.5 w-3.5 opacity-80" />
@@ -1437,6 +1542,14 @@ export function PosTerminal() {
               {rootCategories.map((root) => {
                 const isGroupActive = activeRootGroup === root.categoryId;
                 const isExpanded = isGroupActive && subCategoryOpen;
+                const rootCount =
+                  isGroupActive && searchQuery.trim()
+                    ? productsTotal
+                    : typeof root.productCount === "number"
+                    ? root.productCount
+                    : isGroupActive
+                    ? productsTotal
+                    : null;
                 return (
                   <Button
                     type="button"
@@ -1446,7 +1559,10 @@ export function PosTerminal() {
                     aria-expanded={isExpanded}
                     className="h-8 rounded-full px-3.5 text-xs shrink-0 gap-1.5"
                   >
-                    <span>{root.name}</span>
+                    <span>
+                      {root.name}
+                      {rootCount !== null ? ` (${rootCount})` : ""}
+                    </span>
                     {isExpanded ? (
                       <ChevronUp className="h-3.5 w-3.5 opacity-80" />
                     ) : (
@@ -1455,6 +1571,9 @@ export function PosTerminal() {
                   </Button>
                 );
               })}
+              <span className="ml-auto text-[11px] font-mono text-muted-foreground">
+                Hiển thị {products.length} / {activeGroupProductTotal} SP
+              </span>
             </div>
 
             {subCategoryOpen && visibleSubCategories.length > 0 && (
@@ -1491,8 +1610,12 @@ export function PosTerminal() {
                     className="h-7 rounded-full px-3 text-xs shrink-0"
                   >
                     {activeRootGroup === "ALL"
-                      ? "Tất cả sản phẩm"
-                      : `Tất cả ${rootCategories.find((r) => r.categoryId === activeRootGroup)?.name ?? ""}`}
+                      ? `Tất cả sản phẩm (${allRootProductTotal})`
+                      : `Tất cả ${rootCategories.find((r) => r.categoryId === activeRootGroup)?.name ?? ""}${
+                          typeof rootCategories.find((r) => r.categoryId === activeRootGroup)?.productCount === "number"
+                            ? ` (${rootCategories.find((r) => r.categoryId === activeRootGroup)?.productCount})`
+                            : ""
+                        }`}
                   </Button>
                   {visibleSubCategories.map((cat) => {
                     const isMidGroup = groupParentIds.has(cat.categoryId);
@@ -1514,6 +1637,7 @@ export function PosTerminal() {
                         }`}
                       >
                         {cat.name}
+                        {typeof cat.productCount === "number" ? ` (${cat.productCount})` : ""}
                       </Button>
                     );
                   })}
@@ -1754,29 +1878,69 @@ export function PosTerminal() {
                     </td>
                     <td className="px-2 text-right font-mono text-muted-foreground">{vnd(d.donGia)}</td>
                     <td className="px-2">
-                      <div className="mx-auto flex w-fit items-center rounded-md border border-border bg-surface">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          title="Giảm"
-                          aria-label="Giảm"
-                          onClick={() => setQty(d.variantId || d.maQuanLy, -1)}
-                          className="h-6 w-6 rounded-sm p-1"
-                        >
-                          <Minus className="h-3 w-3" />
-                        </Button>
-                        <span className="w-6 text-center font-mono font-bold text-xs">{d.soLuong}</span>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          title="Tăng"
-                          aria-label="Tăng"
-                          onClick={() => setQty(d.variantId || d.maQuanLy, 1)}
-                          className="h-6 w-6 rounded-sm p-1"
-                        >
-                          <Plus className="h-3 w-3" />
-                        </Button>
-                      </div>
+                      {(() => {
+                        const lineId = d.variantId || d.maQuanLy;
+                        const maxTon = Math.max(1, d.ton ?? 99);
+                        const draftVal = qtyDrafts[lineId];
+                        return (
+                          <div className="mx-auto flex w-fit items-center rounded-md border border-border bg-surface">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              title="Giảm"
+                              aria-label="Giảm"
+                              onClick={() => setQty(lineId, -1)}
+                              className="h-6 w-6 rounded-sm p-1"
+                            >
+                              <Minus className="h-3 w-3" />
+                            </Button>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              aria-label={`Số lượng ${d.ten}`}
+                              value={draftVal !== undefined ? draftVal : String(d.soLuong)}
+                              onFocus={(e) => {
+                                setQtyDrafts((prev) => ({ ...prev, [lineId]: String(d.soLuong) }));
+                                e.currentTarget.select();
+                              }}
+                              onChange={(e) => {
+                                const cleaned = e.target.value.replace(/[^0-9]/g, "");
+                                setQtyDrafts((prev) => ({ ...prev, [lineId]: cleaned }));
+                              }}
+                              onBlur={(e) => commitExactQty(lineId, e.currentTarget.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  commitExactQty(lineId, e.currentTarget.value);
+                                  e.currentTarget.blur();
+                                } else if (e.key === "Escape") {
+                                  e.preventDefault();
+                                  setQtyDrafts((prev) => {
+                                    const next = { ...prev };
+                                    delete next[lineId];
+                                    return next;
+                                  });
+                                  e.currentTarget.blur();
+                                }
+                              }}
+                              className="h-6 w-11 select-text bg-transparent text-center font-mono text-xs font-bold text-foreground outline-none focus:bg-accent-subtle/40"
+                            />
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              title="Tăng"
+                              aria-label="Tăng"
+                              disabled={d.soLuong >= maxTon}
+                              onClick={() => setQty(lineId, 1)}
+                              className="h-6 w-6 rounded-sm p-1 disabled:opacity-35"
+                            >
+                              <Plus className="h-3 w-3" />
+                            </Button>
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className="px-2 text-right font-mono font-bold text-foreground">{vnd(thanhTien(d))}</td>
                     <td className="pr-3 text-right">
@@ -2004,17 +2168,55 @@ export function PosTerminal() {
                         variant="outline"
                         size="sm"
                         disabled={pointsUsed <= 10}
-                        onClick={() => setPointRequest(Math.max(10, pointsUsed - 10))}
+                        onClick={() => {
+                          setPointInputDraft(null);
+                          setPointRequest(Math.max(10, pointsUsed - 10));
+                        }}
                         className="h-6 px-2 font-mono text-[11px]"
                       >
                         −10
                       </Button>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        aria-label="Số điểm muốn đổi"
+                        value={pointInputDraft !== null ? pointInputDraft : String(pointsUsed)}
+                        onFocus={(e) => {
+                          setPointInputDraft(String(pointsUsed));
+                          e.currentTarget.select();
+                        }}
+                        onChange={(e) => setPointInputDraft(e.target.value.replace(/[^0-9]/g, ""))}
+                        onBlur={(e) => {
+                          const parsed = Number.parseInt(e.currentTarget.value.trim(), 10);
+                          setPointInputDraft(null);
+                          if (!Number.isFinite(parsed) || parsed <= 0) {
+                            setPointRequest(10);
+                            return;
+                          }
+                          const snapped = Math.max(10, Math.min(maxOrderPts, Math.floor(parsed / 10) * 10));
+                          setPointRequest(snapped);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            e.currentTarget.blur();
+                          } else if (e.key === "Escape") {
+                            e.preventDefault();
+                            setPointInputDraft(null);
+                            e.currentTarget.blur();
+                          }
+                        }}
+                        className="h-6 w-12 select-text rounded border border-border bg-surface text-center font-mono text-[11px] font-bold text-foreground outline-none focus:border-accent"
+                      />
                       <Button
                         type="button"
                         variant="outline"
                         size="sm"
                         disabled={pointsUsed >= maxOrderPts}
-                        onClick={() => setPointRequest(Math.min(maxOrderPts, pointsUsed + 10))}
+                        onClick={() => {
+                          setPointInputDraft(null);
+                          setPointRequest(Math.min(maxOrderPts, pointsUsed + 10));
+                        }}
                         className="h-6 px-2 font-mono text-[11px]"
                       >
                         +10
@@ -2024,7 +2226,10 @@ export function PosTerminal() {
                         variant="ghost"
                         size="sm"
                         disabled={pointsUsed === maxOrderPts}
-                        onClick={() => setPointRequest(0)}
+                        onClick={() => {
+                          setPointInputDraft(null);
+                          setPointRequest(0);
+                        }}
                         className="h-6 px-1.5 text-[11px] text-accent-hover"
                       >
                         Tối đa

@@ -330,9 +330,7 @@ export default function CheckoutScreen() {
           items,
           addressId: selectedAddressId,
           ...(selectedProvince ? { province: selectedProvince } : {}),
-          paymentMethod: isZeroByPoints
-            ? "DIEM_THUONG"
-            : isZeroTotal
+          paymentMethod: isZeroTotal
             ? "COD_TIEN_MAT_KHI_NHAN"
             : paymentMethod === "VIETQR"
             ? "VIETQR_CHUYEN_KHOAN_ONLINE"
@@ -514,7 +512,7 @@ export default function CheckoutScreen() {
                   color: Colors.champagneDeep,
                 }}
               >
-                + Nhấn vào đây để thêm địa chỉ & số điện thoại nhận hàng
+                + Thêm địa chỉ & số điện thoại nhận hàng
               </Text>
               </View>
             </Pressable>
@@ -783,12 +781,12 @@ export default function CheckoutScreen() {
               <View style={{ flex: 1 }}>
                 <Text style={st.payTitle}>
                   {isZeroByPoints
-                    ? "Đã trừ hết bằng điểm thưởng (0đ)"
+                    ? "Đã khấu trừ 100% ưu đãi & điểm thưởng — 0đ"
                     : "Ưu đãi đã giảm 100% đơn hàng (0đ)"}
                 </Text>
                 <Text style={st.paySub}>
                   {isZeroByPoints
-                    ? "Điểm thưởng & ưu đãi đã trừ giá trị đơn về 0đ — chốt đơn trực tiếp không cần thanh toán thêm."
+                    ? "Điểm thưởng & ưu đãi đã khấu trừ tổng tiền thanh toán về 0đ — bấm đặt hàng ngay không cần thanh toán thêm."
                     : "Mã ưu đãi đã trừ 100% giá trị đơn hàng về 0đ — chốt đơn trực tiếp không cần thanh toán thêm."}
                 </Text>
               </View>

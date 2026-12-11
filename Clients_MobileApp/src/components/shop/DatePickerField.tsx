@@ -16,6 +16,7 @@ interface DatePickerFieldProps {
   onChange: (date: string) => void;
   error?: string;
   placeholder?: string;
+  disabled?: boolean;
 }
 
 const MONTHS = [
@@ -39,6 +40,7 @@ export function DatePickerField({
   onChange,
   error,
   placeholder = "Chọn ngày sinh (DD/MM/YYYY)",
+  disabled = false,
 }: DatePickerFieldProps) {
   const [modalVisible, setModalVisible] = useState(false);
 
@@ -83,6 +85,7 @@ export function DatePickerField({
   }, [value]);
 
   const handleOpen = () => {
+    if (disabled) return;
     if (value && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
       const [y, m, d] = value.split("-").map(Number);
       setSelectedYear(y);
@@ -106,23 +109,25 @@ export function DatePickerField({
       {label && <Text style={st.label}>{label}</Text>}
 
       <Pressable
+        disabled={disabled}
         style={({ pressed }) => [
           st.inputBox,
           !!error && st.inputBoxError,
-          pressed && { opacity: 0.8 },
+          disabled && st.inputBoxDisabled,
+          !disabled && pressed && { opacity: 0.8 },
         ]}
         onPress={handleOpen}
       >
         <Ionicons
-          name="calendar-outline"
+          name={disabled ? "lock-closed-outline" : "calendar-outline"}
           size={18}
-          color={value ? Colors.champagneDeep : Colors.textMuted}
+          color={disabled ? Colors.textMuted : value ? Colors.champagneDeep : Colors.textMuted}
           style={st.icon}
         />
-        <Text style={[st.valueText, !displayText && st.placeholderText]}>
+        <Text style={[st.valueText, !displayText && st.placeholderText, disabled && { color: Colors.textMuted }]}>
           {displayText || placeholder}
         </Text>
-        <Ionicons name="chevron-down" size={16} color={Colors.textMuted} />
+        {!disabled && <Ionicons name="chevron-down" size={16} color={Colors.textMuted} />}
       </Pressable>
 
       {!!error && <Text style={st.errorText}>{error}</Text>}
@@ -219,6 +224,8 @@ export function DatePickerField({
                         style={[st.monthItem, isSelected && st.monthItemSelected]}
                         onPress={() => {
                           setSelectedMonth(mNum);
+                          const maxD = new Date(selectedYear, mNum, 0).getDate();
+                          setSelectedDay((prev) => Math.min(prev, maxD));
                           setTab("day");
                         }}
                       >
@@ -245,6 +252,8 @@ export function DatePickerField({
                         style={[st.yearItem, isSelected && st.yearItemSelected]}
                         onPress={() => {
                           setSelectedYear(y);
+                          const maxD = new Date(y, selectedMonth, 0).getDate();
+                          setSelectedDay((prev) => Math.min(prev, maxD));
                           setTab("month");
                         }}
                       >
@@ -302,6 +311,10 @@ const st = StyleSheet.create({
   },
   inputBoxError: {
     borderColor: Colors.statusDanger,
+  },
+  inputBoxDisabled: {
+    opacity: 0.7,
+    backgroundColor: Colors.canvas,
   },
   icon: {
     marginRight: 2,
