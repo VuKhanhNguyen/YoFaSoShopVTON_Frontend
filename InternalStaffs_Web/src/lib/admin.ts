@@ -14,8 +14,12 @@ export interface AdminOrder {
   phone: string;
   address: string;
   shipper: string;
+  carrierId?: string | null;
   carrierName?: string | null;
+  carrierPhone?: string | null;
+  carrierTrackingUrl?: string | null;
   externalTrackingCode?: string | null;
+  returnPending?: boolean;
   orderNote?: string | null;
   status: AdminOrderStatus;
   paid: boolean;
@@ -41,6 +45,7 @@ export function adminOrderTotal(
 export type VoucherKind = "PERCENT" | "FIXED" | "SHIPPING";
 
 export interface AdminVoucher {
+  promotionId?: string;
   code: string;
   name: string;
   kind: VoucherKind;

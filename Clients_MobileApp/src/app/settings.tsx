@@ -33,6 +33,7 @@ import { useSession } from "@/lib/session";
 import type { LinkedAccountItem, OAuthProvider, User } from "@/lib/models";
 import { formatMembershipBadge } from "@/lib/catalog-data";
 import { RequireAccount } from "@/components/shop/RequireAccount";
+import { DatePickerField } from "@/components/shop/DatePickerField";
 import { ConfirmModal, PasswordMeter } from "@/components/shop/ui";
 
 export default function SettingsScreen() {
@@ -619,7 +620,7 @@ function SettingsContent() {
 
           <View style={st.inputGroup}>
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-              <Text style={st.inputLabel}>Ngày sinh (ưu đãi BIRTHDAY15)</Text>
+              <Text style={st.inputLabel}>Ngày sinh</Text>
               {isBirthdayLocked && (
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
                   <Ionicons name="lock-closed" size={12} color={Colors.muted} />
@@ -629,22 +630,16 @@ function SettingsContent() {
                 </View>
               )}
             </View>
-            <TextInput
-              style={[st.textInput, isBirthdayLocked && { opacity: 0.65, backgroundColor: Colors.surfaceMuted }]}
-              value={
-                isBirthdayLocked
-                  ? existingDob.split("-").reverse().join("/")
-                  : birthdayInput
-              }
-              onChangeText={setBirthdayInput}
-              editable={!isBirthdayLocked}
-              placeholder="DD/MM/YYYY (VD: 09/11/2004)"
-              placeholderTextColor={Colors.muted}
+            <DatePickerField
+              value={isBirthdayLocked ? existingDob : birthdayInput}
+              onChange={setBirthdayInput}
+              disabled={isBirthdayLocked}
+              placeholder="Chọn ngày sinh (DD/MM/YYYY)"
             />
             <Text style={{ fontSize: 11, fontFamily: "Jakarta", color: Colors.muted, marginTop: 4 }}>
               {isBirthdayLocked
                 ? "Ngày sinh chỉ được cập nhật 1 lần duy nhất; vui lòng liên hệ CSKH nếu cần điều chỉnh."
-                : "Nhập ngày sinh 1 lần duy nhất để tự động nhận mã BIRTHDAY15 (-15% cả tháng sinh nhật mỗi năm)."}
+                : "Chọn ngày sinh 1 lần duy nhất để tự động nhận mã BIRTHDAY15 (-15% cả tháng sinh nhật mỗi năm)."}
             </Text>
           </View>
 

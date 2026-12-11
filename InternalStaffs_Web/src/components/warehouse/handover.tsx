@@ -53,12 +53,18 @@ function isDaNangAddress(address?: string): boolean {
   return n.includes("da nang") || n.includes("hai chau") || n.includes("thanh khe") || n.includes("son tra") || n.includes("ngu hanh son") || n.includes("lien chieu") || n.includes("cam le") || n.includes("hoa vang");
 }
 
+function stripAdminAreaPrefix(token: string): string {
+  return normalizeSearchText(token)
+    .replace(/^(phuong|xa|dac khu|quan|huyen|thi xa|tp|thanh pho)\s+/i, "")
+    .trim();
+}
+
 function shipperMatchesAddress(serviceAreas: string | undefined, address: string | undefined): boolean {
   if (!serviceAreas || !address) return false;
   const addr = normalizeSearchText(address);
   return serviceAreas
     .split(/[,;|/]+/)
-    .map((s) => normalizeSearchText(s))
+    .map((s) => stripAdminAreaPrefix(s))
     .filter((s) => s.length >= 2)
     .some((area) => addr.includes(area));
 }
@@ -215,8 +221,74 @@ function Handover({
     });
   }, [ready, zoneFilter, readySearch]);
 
-  const daNangReadyCount = useMemo(() => ready.filter((o) => isDaNangAddress(o.address)).length, [ready]);
+  const daNangReadyOrders = useMemo(() => ready.filter((o) => isDaNangAddress(o.address)), [ready]);
+  const daNangReadyCount = daNangReadyOrders.length;
   const provinceReadyCount = ready.length - daNangReadyCount;
+
+  const scannedOrdersQuick = useMemo(
+    () => scanned.map((id) => ready.find((o) => o.id === id)).filter((o): o is WhOrder => Boolean(o)),
+    [scanned, ready],
+  );
+
+  const outOfDaNangScanned = useMemo(
+    () => scannedOrdersQuick.filter((o) => !isDaNangAddress(o.address)),
+    [scannedOrdersQuick],
+  );
+
+  const rankedShippers = useMemo(() => {
+    return shippers
+      .map((s) => {
+        const scannedMatchCount = scannedOrdersQuick.filter((o) =>
+          shipperMatchesAddress(s.serviceAreas, o.address),
+        ).length;
+        const readyMatchCount = daNangReadyOrders.filter((o) =>
+          shipperMatchesAddress(s.serviceAreas, o.address),
+        ).length;
+        return {
+          ...s,
+          scannedMatchCount,
+          readyMatchCount,
+          effectiveMatchCount: scannedOrdersQuick.length > 0 ? scannedMatchCount : readyMatchCount,
+        };
+      })
+      .sort((a, b) => {
+        if (b.effectiveMatchCount !== a.effectiveMatchCount) {
+          return b.effectiveMatchCount - a.effectiveMatchCount;
+        }
+        if (b.readyMatchCount !== a.readyMatchCount) {
+          return b.readyMatchCount - a.readyMatchCount;
+        }
+        return (a.activeOrdersCount ?? 0) - (b.activeOrdersCount ?? 0);
+      });
+  }, [shippers, scannedOrdersQuick, daNangReadyOrders]);
+
+  const bestMatchedShipper = useMemo(
+    () => (rankedShippers[0] && rankedShippers[0].effectiveMatchCount > 0 ? rankedShippers[0] : null),
+    [rankedShippers],
+  );
+
+  const selectedShipperObj = useMemo(
+    () => rankedShippers.find((s) => s.id === shipper) ?? null,
+    [rankedShippers, shipper],
+  );
+
+  const unScannedRouteMatchesForSelected = useMemo(() => {
+    if (!selectedShipperObj?.serviceAreas) return [];
+    return daNangReadyOrders.filter(
+      (o) => !scanned.includes(o.id) && shipperMatchesAddress(selectedShipperObj.serviceAreas, o.address),
+    );
+  }, [selectedShipperObj, daNangReadyOrders, scanned]);
+
+  const handleQuickBatchRouteMatches = () => {
+    if (!selectedShipperObj || unScannedRouteMatchesForSelected.length === 0) return;
+    const addIds = unScannedRouteMatchesForSelected.map((o) => o.id);
+    setScanned((prev) => Array.from(new Set([...prev, ...addIds])));
+    setError("");
+    pushToast({
+      tone: "success",
+      title: `Đã gom nhanh ${addIds.length} đơn khớp tuyến ${selectedShipperObj.name}`,
+    });
+  };
 
   useEffect(() => {
     scanRef.current?.focus();
@@ -508,40 +580,115 @@ function Handover({
               Chưa có tài khoản Shipper hoạt động trong hệ thống.
             </p>
           ) : (
-            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {shippers.map((s) => {
-                const routeMatchCount = scannedOrders.filter((o) =>
-                  shipperMatchesAddress(s.serviceAreas, o.address),
-                ).length;
-                return (
-                  <button
-                    key={s.id}
+            <div className="space-y-3">
+              {bestMatchedShipper && scannedOrders.length > 0 && bestMatchedShipper.id !== shipper && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-success/40 bg-success-subtle/70 px-3 py-2 text-xs">
+                  <span className="flex items-center gap-1.5 font-medium text-foreground">
+                    <Sparkles className="h-4 w-4 shrink-0 text-success" />
+                    <span>
+                      <strong>Gợi ý khớp tuyến:</strong> {bestMatchedShipper.name} khớp{" "}
+                      <strong>
+                        {bestMatchedShipper.scannedMatchCount}/{scannedOrders.length}
+                      </strong>{" "}
+                      kiện đã quét (đang cầm {bestMatchedShipper.activeOrdersCount ?? 0} đơn).
+                    </span>
+                  </span>
+                  <Button
                     type="button"
-                    aria-pressed={shipper === s.id}
-                    onClick={() => setShipper(s.id)}
-                    className={`rounded-lg border-2 px-4 py-3 text-left transition-colors ${
-                      shipper === s.id
-                        ? "border-primary bg-accent-subtle"
-                        : "border-border bg-surface hover:border-accent"
-                    }`}
+                    size="sm"
+                    variant="success"
+                    onClick={() => setShipper(bestMatchedShipper.id)}
+                    className="h-7 px-2.5 text-xs font-bold"
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <p className="text-sm font-bold">{s.name}</p>
-                      {routeMatchCount > 0 && (
-                        <span className="inline-flex items-center gap-0.5 rounded-full bg-success-subtle px-2 py-0.5 text-[10px] font-bold text-success">
-                          <Sparkles className="h-3 w-3" /> Khớp {routeMatchCount} đơn
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
-                      Mã: {s.id} · Đang cầm <b>{s.activeOrdersCount ?? 0}</b> đơn
-                    </p>
-                    <p className="mt-1 text-xs font-medium text-foreground">
-                      Tuyến: {s.serviceAreas || s.route || "Toàn nội thành Đà Nẵng"}
-                    </p>
-                  </button>
-                );
-              })}
+                    Chọn {bestMatchedShipper.name}
+                  </Button>
+                </div>
+              )}
+
+              {outOfDaNangScanned.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/50 bg-warning-subtle px-3 py-2 text-xs">
+                  <span className="flex items-center gap-1.5 font-medium text-foreground">
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-warning" />
+                    <span>
+                      Phát hiện <strong>{outOfDaNangScanned.length} đơn ngoại tỉnh</strong> (
+                      {outOfDaNangScanned.map((o) => `#${o.id}`).join(", ")}) — Shipper nội bộ chỉ giao trong Thành phố Đà Nẵng.
+                    </span>
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setHandoverMode("carrier")}
+                    className="h-7 border-warning/50 bg-surface px-2.5 text-xs font-bold"
+                  >
+                    Chuyển sang Đối tác 3PL
+                  </Button>
+                </div>
+              )}
+
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {rankedShippers.map((s, idx) => {
+                  const isTopSuggested = idx === 0 && s.effectiveMatchCount > 0;
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      aria-pressed={shipper === s.id}
+                      onClick={() => setShipper(s.id)}
+                      className={`rounded-lg border-2 px-4 py-3 text-left transition-colors ${
+                        shipper === s.id
+                          ? "border-primary bg-accent-subtle"
+                          : isTopSuggested
+                          ? "border-success/60 bg-success-subtle/30 hover:border-success"
+                          : "border-border bg-surface hover:border-accent"
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-sm font-bold">{s.name}</p>
+                        {isTopSuggested ? (
+                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-success px-2 py-0.5 text-[10px] font-bold text-white">
+                            <Sparkles className="h-3 w-3" /> Gợi ý khớp tuyến
+                          </span>
+                        ) : s.effectiveMatchCount > 0 ? (
+                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-success-subtle px-2 py-0.5 text-[10px] font-bold text-success">
+                            <Sparkles className="h-3 w-3" /> Khớp {s.effectiveMatchCount} đơn
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                        Mã: {s.id} · Đang cầm <b>{s.activeOrdersCount ?? 0}</b> đơn
+                        {scannedOrders.length > 0 && s.scannedMatchCount > 0
+                          ? ` · Khớp ${s.scannedMatchCount}/${scannedOrders.length} kiện đã quét`
+                          : s.readyMatchCount > 0
+                          ? ` · Sẵn ${s.readyMatchCount} đơn khớp tuyến`
+                          : ""}
+                      </p>
+                      <p className="mt-1 text-xs font-medium text-foreground">
+                        Tuyến: {s.serviceAreas || s.route || "Toàn nội thành Đà Nẵng"}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {selectedShipperObj && unScannedRouteMatchesForSelected.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-primary/40 bg-surface-muted/50 px-3 py-2 text-xs">
+                  <span className="text-muted-foreground">
+                    Có <strong className="text-foreground">{unScannedRouteMatchesForSelected.length}</strong> đơn chờ nội thành Đà Nẵng khớp khu vực phụ trách của{" "}
+                    <strong className="text-foreground">{selectedShipperObj.name}</strong>.
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="accent"
+                    onClick={handleQuickBatchRouteMatches}
+                    className="h-8 gap-1.5 text-xs font-bold"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    Gom nhanh {unScannedRouteMatchesForSelected.length} đơn khớp tuyến
+                  </Button>
+                </div>
+              )}
             </div>
           )
         ) : (

@@ -328,7 +328,7 @@ export function Operations({
           customerName: String(res.recipientName || orderSummary.recipientName || "Khách tại quầy"),
           customerPhone: String(res.phone || orderSummary.phone || ""),
           cashierId: String(res.cashierId || orderSummary.cashierId || "Thu ngân"),
-          method: (pm === "DIEM_THUONG" ? "POINTS" : pm.includes("VIETQR") ? "QR" : "CASH") as Order["method"],
+          method: (pm.includes("VIETQR") ? "QR" : "CASH") as Order["method"],
           paymentMethodRaw: pm,
           shiftId: res.shiftId ? String(res.shiftId) : orderSummary.shiftId ? String(orderSummary.shiftId) : undefined,
           orderNote: res.orderNote ? String(res.orderNote) : undefined,
@@ -445,7 +445,8 @@ export function Operations({
     setSavingOrderEdit(true);
     try {
       const canEditPayment =
-        selectedOrder.paymentMethodRaw !== "DIEM_THUONG" && selectedOrder.method !== "POINTS";
+        selectedOrder.paymentMethodRaw === "TIEN_MAT_TAI_QUAY" ||
+        selectedOrder.paymentMethodRaw === "VIETQR_TAI_QUAY";
       await api(`/pos/orders/${encodeURIComponent(orderId)}`, "PATCH", {
         recipientName: editRecipientName.trim() || undefined,
         phone: editPhone.trim() || undefined,
@@ -625,7 +626,7 @@ export function Operations({
               onClick={() => setOrderScope("all")}
               className="h-8 text-xs"
             >
-              Tất cả hóa đơn của tôi
+              Tất cả hóa đơn
             </Button>
             <Button
               size="sm"
@@ -646,7 +647,6 @@ export function Operations({
                 <option value="ALL">Mọi phương thức</option>
                 <option value="TIEN_MAT_TAI_QUAY">Tiền mặt tại quầy</option>
                 <option value="VIETQR_TAI_QUAY">VietQR tại quầy</option>
-                <option value="DIEM_THUONG">Điểm thưởng</option>
               </select>
             )}
           </div>
@@ -1427,7 +1427,8 @@ export function Operations({
                 <span className="font-semibold">Số điện thoại</span>
                 <Input value={editPhone} onChange={(e) => setEditPhone(e.target.value)} placeholder="09xxxxxxxx" />
               </label>
-              {selectedOrder.paymentMethodRaw !== "DIEM_THUONG" && selectedOrder.method !== "POINTS" && (
+              {(selectedOrder.paymentMethodRaw === "TIEN_MAT_TAI_QUAY" ||
+                selectedOrder.paymentMethodRaw === "VIETQR_TAI_QUAY") && (
                 <div className="space-y-1">
                   <span className="font-semibold">Phương thức thanh toán</span>
                   <div className="grid grid-cols-2 gap-2">

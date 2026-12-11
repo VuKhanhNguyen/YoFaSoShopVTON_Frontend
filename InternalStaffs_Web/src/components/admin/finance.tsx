@@ -74,7 +74,6 @@ interface DailyCashVsTransfer {
   day: string;
   cash: number;
   transfer: number;
-  points?: number;
 }
 
 interface FinanceApiResponse {
@@ -380,7 +379,7 @@ export function Finance() {
     return chartData.reduce((sum, item) => sum + item.pos, 0);
   }, [chartData]);
 
-  // 1) Dữ liệu Cơ cấu thanh toán (Donut Chart) từ MySQL — đủ 6 phương thức + chế độ gộp Tiền mặt vs Chuyển khoản
+  // 1) Dữ liệu Cơ cấu thanh toán (Donut Chart) từ MySQL — đủ 5 phương thức + chế độ gộp Tiền mặt vs Chuyển khoản
   const paymentChartData = useMemo(() => {
     const rawPayments = apiData?.payments || [];
     const byMethod: Record<string, number> = {
@@ -389,7 +388,6 @@ export function Finance() {
       COD_TIEN_MAT_KHI_NHAN: 0,
       COD_VIETQR_KHI_NHAN: 0,
       VIETQR_CHUYEN_KHOAN_ONLINE: 0,
-      DIEM_THUONG: 0,
     };
     for (const p of rawPayments) {
       byMethod[p.method] = (byMethod[p.method] || 0) + Number(p.total || 0);
@@ -398,17 +396,13 @@ export function Finance() {
     const totalCash = byMethod.TIEN_MAT_TAI_QUAY + byMethod.COD_TIEN_MAT_KHI_NHAN;
     const totalTransfer =
       byMethod.VIETQR_CHUYEN_KHOAN_ONLINE + byMethod.VIETQR_TAI_QUAY + byMethod.COD_VIETQR_KHI_NHAN;
-    const totalPoints = byMethod.DIEM_THUONG;
-    const grandTotal = totalCash + totalTransfer + totalPoints;
+    const grandTotal = totalCash + totalTransfer;
 
     const pct = (v: number) => (grandTotal > 0 ? ((v / grandTotal) * 100).toFixed(1) : "0");
     if (paymentViewMode === "grouped") {
       const items = [
         { name: "Chuyển khoản (VietQR)", value: totalTransfer, color: "#2563eb", percent: pct(totalTransfer) },
         { name: "Tiền mặt (POS + COD)", value: totalCash, color: "#059669", percent: pct(totalCash) },
-        ...(totalPoints > 0
-          ? [{ name: "Điểm thưởng (0đ)", value: totalPoints, color: "#9333ea", percent: pct(totalPoints) }]
-          : []),
       ];
       return { items, grandTotal };
     }
@@ -419,7 +413,6 @@ export function Finance() {
       { name: "COD VietQR khi nhận", value: byMethod.COD_VIETQR_KHI_NHAN, color: "#6366f1" },
       { name: "Tiền mặt POS", value: byMethod.TIEN_MAT_TAI_QUAY, color: "#059669" },
       { name: "COD Tiền mặt", value: byMethod.COD_TIEN_MAT_KHI_NHAN, color: "#d97706" },
-      { name: "Điểm thưởng", value: byMethod.DIEM_THUONG, color: "#9333ea" },
     ]
       .filter((x) => x.value > 0)
       .map((x) => ({ ...x, percent: pct(x.value) }));
@@ -796,7 +789,7 @@ export function Finance() {
               <div>
                 <h3 className="text-base font-semibold">Cơ cấu phương thức thanh toán</h3>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  Đồng bộ theo kỳ lọc · Đủ 6 phương thức thanh toán
+                  Đồng bộ theo kỳ lọc · Đủ 5 phương thức thanh toán
                 </p>
               </div>
               <div className="flex items-center gap-1 rounded-lg border border-border bg-surface-muted p-0.5 text-[11px]">
@@ -816,7 +809,7 @@ export function Finance() {
                     paymentViewMode === "detailed" ? "bg-surface text-foreground shadow-xs" : "text-muted-foreground"
                   }`}
                 >
-                  Chi tiết 6 PTTT
+                  Chi tiết 5 PTTT
                 </button>
               </div>
             </div>

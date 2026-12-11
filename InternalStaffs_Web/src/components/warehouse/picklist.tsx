@@ -10,7 +10,7 @@ import { usePersistedState } from "@/hooks/use-persisted-state";
 import { useAuth } from "@/lib/auth";
 
 const STATUS_LABEL: Record<WhStatus, { label: string; cls: string }> = {
-  CHO_XAC_NHAN: { label: "Chờ nhặt hàng", cls: "bg-warning-subtle text-warning" },
+  CHO_XAC_NHAN: { label: "Chờ lấy hàng", cls: "bg-warning-subtle text-warning" },
   DANG_DONG_GOI: { label: "Đang đóng gói", cls: "bg-info-subtle text-info" },
   CHO_SHIPPER: { label: "Chờ shipper nhận", cls: "bg-accent-subtle text-accent-hover" },
   DANG_GIAO_HANG: { label: "Đang giao hàng", cls: "bg-success-subtle text-success" },
@@ -20,12 +20,12 @@ const STATUS_LABEL: Record<WhStatus, { label: string; cls: string }> = {
 };
 
 const DAY_LABEL: Record<string, string> = {
-  A: "Dãy Kệ A (Áo Tops)",
-  B: "Dãy Kệ B (Quần Bottoms)",
+  A: "Dãy Kệ A (Áo)",
+  B: "Dãy Kệ B (Quần)",
   C: "Dãy Kệ C (Váy)",
   D: "Dãy Kệ D (Đầm)",
-  F: "Dãy Kệ F (Thời trang nữ / Áo Tops & Váy)",
-  M: "Dãy Kệ M (Thời trang nam / Sơ mi & Quần)",
+  F: "Dãy Kệ F (Thời trang nữ)",
+  M: "Dãy Kệ M (Thời trang nam)",
 };
 
 /** UC_WH_01 — Bảng điều phối đơn online & Checklist đi nhặt hàng trực tiếp trên điện thoại / xuất PDF A4. */
@@ -76,13 +76,13 @@ export function PickListBoard({
       const filename = await exportPickListPdf(chosen, groups);
       pushToast({
         tone: "success",
-        title: "Đã tải Phiếu Nhặt Hàng (PDF A4)",
+        title: "Đã tải Phiếu Lấy Hàng (PDF A4)",
         detail: `Đã lưu tự động: ${filename}`,
       });
     } catch (err) {
       pushToast({
         tone: "error",
-        title: "Không thể xuất PDF phiếu nhặt hàng",
+        title: "Không thể xuất PDF phiếu lấy hàng",
         detail: err instanceof Error ? err.message : "Vui lòng thử lại.",
       });
     } finally {
@@ -295,7 +295,7 @@ export function PickListBoard({
             }}
           >
             <FileText className="h-5 w-5" />
-            MỞ LỘ TRÌNH NHẶT HÀNG THEO KỆ
+            MỞ LỘ TRÌNH LẤY HÀNG THEO KỆ
           </Button>
         </div>
       )}
@@ -304,7 +304,7 @@ export function PickListBoard({
       <Dialog open={showPick} onOpenChange={setShowPick}>
         <DialogContent className="max-w-3xl">
           <DialogTitle className="text-lg">
-            Checklist Đi Nhặt Hàng Theo Kệ ({picked.length}/{totalPickPositions} vị trí)
+            Checklist Đi Lấy Hàng Theo Kệ ({picked.length}/{totalPickPositions} vị trí)
           </DialogTitle>
           <DialogDescription>
             {chosen.length} đơn · {countItems(chosen)} món · Chạm vào từng thẻ khi đã lấy đủ hàng trên kệ (không bắt buộc in giấy)

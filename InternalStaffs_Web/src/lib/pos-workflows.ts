@@ -46,7 +46,7 @@ export const shiftVariance = (counts: Record<number, number>, opening: number, c
 export const canReturn = (created: string, now: Date) =>
   now.getTime() >= new Date(created).getTime() && now.getTime() - new Date(created).getTime() <= 7 * 86400000;
 
-export type Method = "CASH" | "QR" | "CARD" | "POINTS";
+export type Method = "CASH" | "QR" | "CARD";
 
 export type DiscountDetail = {
   type?: string;

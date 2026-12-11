@@ -31,6 +31,7 @@ import {
 } from "@/lib/admin";
 import { vnd } from "@/lib/pos";
 import { InventoryAuditReview } from "./inventory-audit-review";
+import { DaNangAreaPicker } from "./danang-area-picker";
 import { PrintStockSlip } from "@/components/warehouse/print-slip";
 import { api, ApiError } from "@/lib/api";
 import { pushToast } from "@/lib/feedback";
@@ -815,16 +816,22 @@ export function Governance({
     }
   };
 
-  const handleToggleCarrier = async (c: CarrierPartner) => {
+  const [updatingCarrierId, setUpdatingCarrierId] = useState<string | null>(null);
+
+  const handleChangeCarrierStatus = async (c: CarrierPartner, nextActive: boolean) => {
+    if (c.active === nextActive) return;
+    setUpdatingCarrierId(c.id);
     try {
-      await api(`/admin/carriers/${encodeURIComponent(c.id)}/status`, "PATCH", { active: !c.active });
+      await api(`/admin/carriers/${encodeURIComponent(c.id)}/status`, "PATCH", { active: nextActive });
       pushToast({
         tone: "success",
-        title: !c.active ? `Đã kích hoạt lại ${c.name}` : `Đã tạm ngừng hợp tác ${c.name}`,
+        title: nextActive ? `Đã kích hoạt lại ${c.name}` : `Đã tạm ngừng hợp tác ${c.name}`,
       });
       await loadCarriers();
     } catch (err: unknown) {
       pushToast({ tone: "error", title: "Lỗi cập nhật trạng thái đối tác", detail: err instanceof Error ? err.message : undefined });
+    } finally {
+      setUpdatingCarrierId(null);
     }
   };
 
@@ -1793,9 +1800,20 @@ export function Governance({
                       <strong>{c.activeOrders ?? 0}</strong> / {c.totalOrders ?? 0}
                     </td>
                     <td>
-                      <Badge tone={c.active ? "success" : "danger"}>
-                        {c.active ? "Đang hợp tác" : "Ngừng hợp tác"}
-                      </Badge>
+                      <select
+                        aria-label={`Trạng thái hợp tác ${c.name}`}
+                        disabled={updatingCarrierId === c.id}
+                        value={c.active ? "ACTIVE" : "INACTIVE"}
+                        onChange={(e) => void handleChangeCarrierStatus(c, e.target.value === "ACTIVE")}
+                        className={`h-8 rounded-md border px-2 text-xs font-semibold outline-none transition-colors disabled:opacity-60 ${
+                          c.active
+                            ? "border-success/40 bg-success-subtle text-success"
+                            : "border-destructive/40 bg-danger-subtle text-destructive"
+                        }`}
+                      >
+                        <option value="ACTIVE">Đang hợp tác</option>
+                        <option value="INACTIVE">Ngừng hợp tác</option>
+                      </select>
                     </td>
                     <td>
                       <div className="flex items-center gap-1">
@@ -1814,19 +1832,6 @@ export function Governance({
                           }}
                         >
                           <Pencil className="h-4 w-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-8 w-8"
-                          title={c.active ? "Tạm ngừng hợp tác" : "Kích hoạt lại"}
-                          onClick={() => handleToggleCarrier(c)}
-                        >
-                          {c.active ? (
-                            <LockKeyhole className="h-4 w-4 text-warning" />
-                          ) : (
-                            <Unlock className="h-4 w-4 text-success" />
-                          )}
                         </Button>
                         <Button
                           variant="ghost"
@@ -2042,12 +2047,11 @@ export function Governance({
                 </Field>
                 {newRoleId === "VT005" && (
                   <div className="sm:col-span-2">
-                    <Field label="Khu vực phụ trách (tuyến giao Shipper)">
-                      <input
-                        placeholder="VD: Hải Châu, Thanh Khê"
-                        className={inputClass}
+                    <Field label="Khu vực phụ trách (tuyến giao Shipper — nội thành Đà Nẵng)">
+                      <DaNangAreaPicker
                         value={newServiceAreas}
-                        onChange={(e) => setNewServiceAreas(e.target.value)}
+                        onChange={setNewServiceAreas}
+                        disabled={submitting}
                       />
                     </Field>
                   </div>
@@ -2137,12 +2141,11 @@ export function Governance({
                 </div>
                 {editRoleId === "VT005" && (
                   <div className="sm:col-span-2">
-                    <Field label="Khu vực phụ trách (tuyến giao Shipper)">
-                      <input
-                        placeholder="VD: Sơn Trà, Ngũ Hành Sơn"
-                        className={inputClass}
+                    <Field label="Khu vực phụ trách (tuyến giao Shipper — nội thành Đà Nẵng)">
+                      <DaNangAreaPicker
                         value={editServiceAreas}
-                        onChange={(e) => setEditServiceAreas(e.target.value)}
+                        onChange={setEditServiceAreas}
+                        disabled={submitting}
                       />
                     </Field>
                   </div>

@@ -73,13 +73,14 @@ export default function OrdersScreen() {
               size: String(l.size || "M"),
               soLuong: Number(l.quantity || l.soLuong || 1),
             })),
-            phuongThuc: (String(r.paymentMethod || "") === "DIEM_THUONG"
-              ? "DIEM_THUONG"
-              : String(r.paymentMethod || "").includes("VIETQR")
+            phuongThuc: (String(r.paymentMethod || "").includes("VIETQR")
               ? "VIETQR"
-              : "COD") as "COD" | "VIETQR" | "DIEM_THUONG",
+              : "COD") as "COD" | "VIETQR",
             trangThai: (r.status as TrangThaiDonHang) || "CHO_XAC_NHAN",
             tongTien: Number(r.total ?? r.totalAmount ?? r.collectAmount ?? 0),
+            carrierName: r.carrierName ? String(r.carrierName) : null,
+            carrierPhone: r.carrierPhone ? String(r.carrierPhone) : null,
+            externalTrackingCode: r.externalTrackingCode ? String(r.externalTrackingCode) : null,
           }))
         : [],
     [apiResource.data],
@@ -174,13 +175,38 @@ export default function OrdersScreen() {
         {/* Divider */}
         <View style={st.divider} />
 
+        {/* 3PL Shipping Badge if assigned */}
+        {(item.carrierName || item.externalTrackingCode) && (
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 6,
+              marginBottom: 10,
+              paddingHorizontal: 10,
+              paddingVertical: 6,
+              borderRadius: Radii.sm,
+              backgroundColor: "#EFF6FF",
+              borderWidth: 1,
+              borderColor: "#BFDBFE",
+            }}
+          >
+            <Ionicons name="bus-outline" size={14} color="#1D4ED8" />
+            <Text
+              numberOfLines={1}
+              style={{ flex: 1, fontSize: 12, fontFamily: "JakartaSemiBold", color: "#1E40AF" }}
+            >
+              {item.carrierName || "Đối tác 3PL"}
+              {item.externalTrackingCode ? ` · Mã vận đơn: ${item.externalTrackingCode}` : ""}
+            </Text>
+          </View>
+        )}
+
         {/* Card Footer */}
         <View style={st.cardFooter}>
           <View style={st.paymentInfo}>
             <Text style={st.paymentLabel}>
-              {item.phuongThuc === "DIEM_THUONG"
-                ? "Đổi điểm thưởng (0đ)"
-                : item.phuongThuc === "VIETQR"
+              {item.phuongThuc === "VIETQR"
                 ? "VietQR 24/7"
                 : "Thanh toán khi nhận (COD)"}
             </Text>

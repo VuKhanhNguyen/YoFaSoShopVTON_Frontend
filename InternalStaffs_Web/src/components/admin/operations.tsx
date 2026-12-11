@@ -5,6 +5,7 @@ import {
   Calendar,
   ChevronLeft,
   ChevronRight,
+  ExternalLink,
   Info,
   Loader2,
   Lock,
@@ -18,6 +19,7 @@ import {
   Send,
   Sparkles,
   Star,
+  Truck,
   Unlock,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -312,6 +314,278 @@ export function AdminOperations({
   const [voucherPage, setVoucherPage] = useState(1);
   const VOUCHER_PAGE_SIZE = 10;
 
+  // Status dropdown mutation states (Orders, Payments, Vouchers)
+  type StatusModalState =
+    | { kind: "assign"; order: AdminOrder }
+    | { kind: "cancel"; order: AdminOrder }
+    | { kind: "delivery_failed"; order: AdminOrder }
+    | { kind: "reopen"; order: AdminOrder }
+    | { kind: "receive_return"; order: AdminOrder }
+    | { kind: "confirm_payment"; order: AdminOrder }
+    | { kind: "refund"; order: AdminOrder };
+  const [updatingVoucherId, setUpdatingVoucherId] = useState<string | null>(null);
+  const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
+  const [statusModal, setStatusModal] = useState<StatusModalState | null>(null);
+  const [modalSubmitting, setModalSubmitting] = useState(false);
+  const [modalReason, setModalReason] = useState("");
+  const [modalTxRef, setModalTxRef] = useState("");
+  const [modalFailCode, setModalFailCode] = useState("KHONG_NGHE_MAY");
+  const [modalRestock, setModalRestock] = useState(true);
+  const [modalRefundMethod, setModalRefundMethod] = useState<"CHUYEN_KHOAN" | "TIEN_MAT">("CHUYEN_KHOAN");
+  const [modalAssignMode, setModalAssignMode] = useState<"shipper" | "carrier">("shipper");
+  const [modalShipperId, setModalShipperId] = useState("");
+  const [modalCarrierId, setModalCarrierId] = useState("");
+  const [modalTrackingCode, setModalTrackingCode] = useState("");
+  const [assignShippers, setAssignShippers] = useState<Array<{ id: string; name: string; serviceAreas?: string; activeOrdersCount?: number }>>([]);
+  const [assignCarriers, setAssignCarriers] = useState<Array<{ id: string; name: string; serviceType?: string; active?: boolean }>>([]);
+  const [loadingAssignOptions, setLoadingAssignOptions] = useState(false);
+
+  const ensureAssignOptionsLoaded = async () => {
+    if (assignShippers.length > 0 || assignCarriers.length > 0) return;
+    setLoadingAssignOptions(true);
+    try {
+      const [sRes, cRes] = await Promise.all([
+        api<Array<{ id: string; name: string; serviceAreas?: string; activeOrdersCount?: number }>>("/staff/shippers").catch(() => []),
+        api<Array<{ id: string; name: string; serviceType?: string; active?: boolean }>>("/staff/carriers").catch(() => []),
+      ]);
+      const sList = Array.isArray(sRes) ? sRes : [];
+      const cList = (Array.isArray(cRes) ? cRes : []).filter((c) => c.active !== false);
+      setAssignShippers(sList);
+      setAssignCarriers(cList);
+      if (sList[0]?.id) setModalShipperId((prev) => prev || sList[0].id);
+      if (cList[0]?.id) setModalCarrierId((prev) => prev || cList[0].id);
+    } finally {
+      setLoadingAssignOptions(false);
+    }
+  };
+
+  const handleChangeVoucherStatus = async (v: AdminVoucher, nextStatus: string) => {
+    if (!v.promotionId) {
+      pushToast({ tone: "error", title: "Không tìm thấy mã khuyến mãi để cập nhật." });
+      return;
+    }
+    const currentStatus = v.status || "DANG_DIEN_RA";
+    if (currentStatus === nextStatus) return;
+    setUpdatingVoucherId(v.promotionId);
+    try {
+      await api(`/admin/promotions/${encodeURIComponent(v.promotionId)}/status`, "PATCH", { status: nextStatus });
+      setVouchers((prev) =>
+        prev.map((item) => (item.promotionId === v.promotionId ? { ...item, status: nextStatus } : item))
+      );
+      log(`Đổi trạng thái voucher ${v.code}`, `${vnLabel(currentStatus)} → ${vnLabel(nextStatus)}`);
+      pushToast({ tone: "success", title: `Đã chuyển voucher ${v.code} sang "${vnLabel(nextStatus)}"` });
+    } catch (err) {
+      pushToast({
+        tone: "error",
+        title: "Không thể đổi trạng thái voucher",
+        detail: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setUpdatingVoucherId(null);
+    }
+  };
+
+  const getOrderStatusOptions = (o: AdminOrder): Array<{ value: string; label: string }> => {
+    const base = [{ value: o.status, label: STATUS[o.status] }];
+    if (o.channel === "TAI_QUAY_POS") return base;
+    if (o.status === "CHO_XAC_NHAN") {
+      return [
+        ...base,
+        { value: "DANG_DONG_GOI", label: "→ Đang đóng gói (Xác nhận)" },
+        { value: "DA_HUY", label: "→ Hủy đơn hàng..." },
+      ];
+    }
+    if (o.status === "DANG_DONG_GOI") {
+      return [
+        ...base,
+        { value: "DANG_GIAO_HANG", label: "→ Đang giao hàng (Bàn giao)..." },
+        { value: "DA_HUY", label: "→ Hủy đơn hàng..." },
+      ];
+    }
+    if (o.status === "DANG_GIAO_HANG") {
+      return [
+        ...base,
+        { value: "DANG_DONG_GOI", label: "→ Đang đóng gói (Thu hồi)" },
+        { value: "HOAN_TAT", label: "→ Hoàn tất giao hàng" },
+        { value: "TRA_HANG", label: "→ Giao thất bại / Chuyển hoàn..." },
+      ];
+    }
+    if (o.status === "HOAN_TAT" && !o.settlementStatus) {
+      return [...base, { value: "DANG_GIAO_HANG", label: "→ Mở lại Đang giao hàng..." }];
+    }
+    if (o.status === "TRA_HANG" && o.returnPending) {
+      return [...base, { value: "RECEIVE_RETURN", label: "→ Tiếp nhận hàng hoàn về kho..." }];
+    }
+    return base;
+  };
+
+  const getPaymentStatusOptions = (o: AdminOrder): Array<{ value: string; label: string }> => {
+    const cur = o.paymentStatus || (o.paid ? "DA_THANH_TOAN" : "CHUA_THANH_TOAN");
+    const base = [{ value: cur, label: vnLabel(cur) }];
+    if (cur === "CHUA_THANH_TOAN" && o.paymentMethod === "VIETQR_CHUYEN_KHOAN_ONLINE" && o.status === "CHO_XAC_NHAN") {
+      return [...base, { value: "DA_THANH_TOAN", label: "→ Xác nhận đã thanh toán..." }];
+    }
+    if (cur === "DA_THANH_TOAN" && (o.status === "DA_HUY" || o.status === "TRA_HANG")) {
+      return [...base, { value: "DA_HOAN_TIEN", label: "→ Xác nhận đã hoàn tiền..." }];
+    }
+    return base;
+  };
+
+  const openStatusModal = (next: StatusModalState) => {
+    setModalReason("");
+    setModalTxRef("");
+    setModalFailCode("KHONG_NGHE_MAY");
+    setModalRestock(true);
+    setModalRefundMethod("CHUYEN_KHOAN");
+    setModalTrackingCode("");
+    if (next.kind === "assign") {
+      const addr = (next.order.address || "").toLowerCase();
+      const isDaNang = addr.includes("đà nẵng") || addr.includes("da nang");
+      setModalAssignMode(isDaNang ? "shipper" : "carrier");
+      void ensureAssignOptionsLoaded();
+    }
+    setStatusModal(next);
+  };
+
+  const handleOrderStatusSelect = async (o: AdminOrder, nextVal: string) => {
+    if (nextVal === o.status) return;
+    if (o.status === "CHO_XAC_NHAN" && nextVal === "DANG_DONG_GOI") {
+      setUpdatingOrderId(o.id);
+      try {
+        await api(`/staff/orders/${encodeURIComponent(o.id)}/pack`, "POST");
+        log(`Xác nhận & đóng gói đơn ${o.id}`, "Chờ xác nhận → Đang đóng gói");
+        pushToast({ tone: "success", title: `Đã chuyển đơn ${o.id} sang Đang đóng gói` });
+        await loadOrders();
+      } catch (err) {
+        pushToast({ tone: "error", title: err instanceof Error ? err.message : "Không thể chuyển sang Đang đóng gói." });
+      } finally {
+        setUpdatingOrderId(null);
+      }
+      return;
+    }
+    if (o.status === "DANG_GIAO_HANG" && nextVal === "DANG_DONG_GOI") {
+      setUpdatingOrderId(o.id);
+      try {
+        await api(`/staff/orders/${encodeURIComponent(o.id)}/unassign`, "POST");
+        log(`Thu hồi bàn giao đơn ${o.id}`, "Đang giao hàng → Đang đóng gói");
+        pushToast({ tone: "success", title: `Đã thu hồi đơn ${o.id} về Đang đóng gói` });
+        await loadOrders();
+      } catch (err) {
+        pushToast({ tone: "error", title: err instanceof Error ? err.message : "Không thể thu hồi đơn hàng." });
+      } finally {
+        setUpdatingOrderId(null);
+      }
+      return;
+    }
+    if (o.status === "DANG_GIAO_HANG" && nextVal === "HOAN_TAT") {
+      setUpdatingOrderId(o.id);
+      try {
+        await api(`/staff/orders/${encodeURIComponent(o.id)}/deliver`, "POST", {});
+        log(`Chốt hoàn tất đơn ${o.id}`, "Đang giao hàng → Hoàn tất");
+        pushToast({ tone: "success", title: `Đã hoàn tất đơn ${o.id}` });
+        await loadOrders();
+      } catch (err) {
+        pushToast({ tone: "error", title: err instanceof Error ? err.message : "Không thể hoàn tất đơn hàng." });
+      } finally {
+        setUpdatingOrderId(null);
+      }
+      return;
+    }
+    if (o.status === "DANG_DONG_GOI" && nextVal === "DANG_GIAO_HANG") {
+      openStatusModal({ kind: "assign", order: o });
+    } else if (nextVal === "DA_HUY") {
+      openStatusModal({ kind: "cancel", order: o });
+    } else if (o.status === "DANG_GIAO_HANG" && nextVal === "TRA_HANG") {
+      openStatusModal({ kind: "delivery_failed", order: o });
+    } else if (o.status === "HOAN_TAT" && nextVal === "DANG_GIAO_HANG") {
+      openStatusModal({ kind: "reopen", order: o });
+    } else if (nextVal === "RECEIVE_RETURN") {
+      openStatusModal({ kind: "receive_return", order: o });
+    }
+  };
+
+  const handlePaymentStatusSelect = (o: AdminOrder, nextVal: string) => {
+    const cur = o.paymentStatus || (o.paid ? "DA_THANH_TOAN" : "CHUA_THANH_TOAN");
+    if (nextVal === cur) return;
+    if (nextVal === "DA_THANH_TOAN") {
+      openStatusModal({ kind: "confirm_payment", order: o });
+    } else if (nextVal === "DA_HOAN_TIEN") {
+      openStatusModal({ kind: "refund", order: o });
+    }
+  };
+
+  const handleSubmitStatusModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!statusModal) return;
+    const o = statusModal.order;
+    setModalSubmitting(true);
+    try {
+      if (statusModal.kind === "assign") {
+        if (modalAssignMode === "shipper") {
+          if (!modalShipperId) throw new Error("Vui lòng chọn Shipper nội bộ.");
+          await api(`/staff/orders/${encodeURIComponent(o.id)}/assign`, "POST", { shipperId: modalShipperId });
+        } else {
+          if (!modalCarrierId) throw new Error("Vui lòng chọn đối tác vận chuyển 3PL.");
+          await api(`/staff/orders/${encodeURIComponent(o.id)}/assign`, "POST", {
+            carrierId: modalCarrierId,
+            externalTrackingCode: modalTrackingCode.trim() || undefined,
+          });
+        }
+        log(`Bàn giao giao hàng đơn ${o.id}`, modalAssignMode === "shipper" ? `Shipper ${modalShipperId}` : `Đối tác 3PL ${modalCarrierId}`);
+        pushToast({ tone: "success", title: `Đã bàn giao đơn ${o.id} sang Đang giao hàng` });
+      } else if (statusModal.kind === "cancel") {
+        await api(`/admin/orders/${encodeURIComponent(o.id)}/cancel`, "POST", {
+          reason: modalReason.trim() || "Admin hủy đơn từ bảng quản trị",
+        });
+        log(`Hủy đơn hàng ${o.id}`, modalReason.trim() || "Hủy bởi quản trị viên");
+        pushToast({ tone: "success", title: `Đã hủy đơn ${o.id}` });
+      } else if (statusModal.kind === "delivery_failed") {
+        await api(`/staff/orders/${encodeURIComponent(o.id)}/delivery-failed`, "POST", {
+          reason: modalFailCode,
+          note: modalReason.trim(),
+        });
+        log(`Báo giao thất bại đơn ${o.id}`, `${vnLabel(modalFailCode)}${modalReason.trim() ? ` - ${modalReason.trim()}` : ""}`);
+        pushToast({ tone: "success", title: `Đã cập nhật giao thất bại cho đơn ${o.id}` });
+      } else if (statusModal.kind === "reopen") {
+        if (!modalReason.trim()) throw new Error("Vui lòng nhập lý do mở lại đơn đã hoàn tất.");
+        await api(`/admin/orders/${encodeURIComponent(o.id)}/reopen-delivery`, "POST", { reason: modalReason.trim() });
+        log(`Mở lại giao hàng đơn ${o.id}`, modalReason.trim());
+        pushToast({ tone: "success", title: `Đã mở lại đơn ${o.id} về Đang giao hàng` });
+      } else if (statusModal.kind === "receive_return") {
+        await api(`/staff/orders/${encodeURIComponent(o.id)}/receive-return`, "POST", {
+          restock: modalRestock,
+          reason: modalReason.trim() || undefined,
+          refundMethod: o.paid ? modalRefundMethod : undefined,
+        });
+        log(`Tiếp nhận hàng hoàn đơn ${o.id}`, modalRestock ? "Nhập lại tồn kho" : "Chuyển kho hàng lỗi");
+        pushToast({ tone: "success", title: `Đã tiếp nhận hàng hoàn cho đơn ${o.id}` });
+      } else if (statusModal.kind === "confirm_payment") {
+        if (!modalTxRef.trim()) throw new Error("Vui lòng nhập mã giao dịch chuyển khoản ngân hàng.");
+        await api(`/admin/orders/${encodeURIComponent(o.id)}/confirm-payment`, "POST", {
+          transactionRef: modalTxRef.trim(),
+        });
+        log(`Xác nhận thanh toán đơn ${o.id}`, `Mã GD: ${modalTxRef.trim()}`);
+        pushToast({ tone: "success", title: `Đã xác nhận thanh toán cho đơn ${o.id}` });
+      } else if (statusModal.kind === "refund") {
+        await api(`/admin/orders/${encodeURIComponent(o.id)}/refund`, "POST", {
+          transactionRef: modalTxRef.trim() || undefined,
+          note: modalReason.trim() || undefined,
+        });
+        log(`Xác nhận hoàn tiền đơn ${o.id}`, modalTxRef.trim() ? `Mã GD hoàn: ${modalTxRef.trim()}` : "Hoàn tiền đơn hủy/trả");
+        pushToast({ tone: "success", title: `Đã xác nhận hoàn tiền cho đơn ${o.id}` });
+      }
+      setStatusModal(null);
+      await loadOrders();
+    } catch (err) {
+      pushToast({
+        tone: "error",
+        title: err instanceof Error ? err.message : "Thao tác cập nhật trạng thái thất bại.",
+      });
+    } finally {
+      setModalSubmitting(false);
+    }
+  };
+
   // Reviews State & Filters
   const [loadingReviews, setLoadingReviews] = useState(false);
   const [reviewSearch, setReviewSearch] = useState("");
@@ -362,8 +636,12 @@ export function AdminOperations({
     address?: string | null;
     shipper?: string | null;
     shipperId?: string | null;
+    carrierId?: string | null;
     carrierName?: string | null;
+    carrierPhone?: string | null;
+    carrierTrackingUrl?: string | null;
     externalTrackingCode?: string | null;
+    returnPending?: boolean;
     orderNote?: string | null;
     status?: string;
     paymentStatus?: string;
@@ -427,8 +705,12 @@ export function AdminOperations({
       phone: o.phone || "—",
       address: o.address || "",
       shipper: shipperLabel,
+      carrierId: o.carrierId || null,
       carrierName: o.carrierName || null,
+      carrierPhone: o.carrierPhone || null,
+      carrierTrackingUrl: o.carrierTrackingUrl || null,
       externalTrackingCode: o.externalTrackingCode || null,
+      returnPending: Boolean(o.returnPending),
       orderNote: o.orderNote || null,
       status: (o.status || "CHO_XAC_NHAN") as AdminOrderStatus,
       paymentStatus: o.paymentStatus,
@@ -469,6 +751,7 @@ export function AdminOperations({
     try {
       const data = await api<
         Array<{
+          promotionId?: string;
           code: string;
           name: string;
           type: string;
@@ -483,6 +766,7 @@ export function AdminOperations({
       >("/admin/promotions");
       if (Array.isArray(data)) {
         const mapped: AdminVoucher[] = data.map((p) => ({
+          promotionId: p.promotionId,
           code: p.code,
           name: p.name,
           kind:
@@ -1035,33 +1319,60 @@ export function AdminOperations({
                     </td>
                     <td className="text-xs">{o.shipper}</td>
                     <td className="font-mono">{vnd(adminOrderTotal(o))}</td>
-                    <td>
-                      <Badge
-                        tone={
-                          o.paymentStatus === "DA_HOAN_TIEN"
-                            ? "info"
-                            : o.paid
-                            ? "success"
-                            : "warning"
-                        }
-                      >
-                        {vnLabel(
-                          o.paymentStatus || (o.paid ? "DA_THANH_TOAN" : "CHUA_THANH_TOAN")
-                        )}
-                      </Badge>
+                    <td onClick={(e) => e.stopPropagation()}>
+                      {(() => {
+                        const payOpts = getPaymentStatusOptions(o);
+                        const curPay = o.paymentStatus || (o.paid ? "DA_THANH_TOAN" : "CHUA_THANH_TOAN");
+                        const canChange = payOpts.length > 1;
+                        return (
+                          <select
+                            aria-label={`Trạng thái thanh toán đơn ${o.id}`}
+                            disabled={!canChange || updatingOrderId === o.id}
+                            value={curPay}
+                            onChange={(e) => handlePaymentStatusSelect(o, e.target.value)}
+                            className={`h-8 max-w-[165px] rounded-md border px-2 text-xs font-semibold outline-none transition-colors disabled:cursor-default disabled:opacity-90 ${
+                              curPay === "DA_HOAN_TIEN"
+                                ? "border-info/40 bg-info-subtle text-info"
+                                : o.paid
+                                ? "border-success/40 bg-success-subtle text-success"
+                                : "border-warning/40 bg-warning-subtle text-warning"
+                            }`}
+                          >
+                            {payOpts.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        );
+                      })()}
                     </td>
-                    <td>
-                      <Badge
-                        tone={
-                          o.status === "DA_HUY" || o.status === "TRA_HANG"
-                            ? "danger"
-                            : o.status === "HOAN_TAT"
-                            ? "success"
-                            : "neutral"
-                        }
-                      >
-                        {vnLabel(o.status)}
-                      </Badge>
+                    <td onClick={(e) => e.stopPropagation()}>
+                      {(() => {
+                        const orderOpts = getOrderStatusOptions(o);
+                        const canChange = orderOpts.length > 1;
+                        return (
+                          <select
+                            aria-label={`Trạng thái đơn hàng ${o.id}`}
+                            disabled={!canChange || updatingOrderId === o.id}
+                            value={o.status}
+                            onChange={(e) => void handleOrderStatusSelect(o, e.target.value)}
+                            className={`h-8 max-w-[175px] rounded-md border px-2 text-xs font-semibold outline-none transition-colors disabled:cursor-default disabled:opacity-90 ${
+                              o.status === "DA_HUY" || o.status === "TRA_HANG"
+                                ? "border-destructive/40 bg-danger-subtle text-destructive"
+                                : o.status === "HOAN_TAT"
+                                ? "border-success/40 bg-success-subtle text-success"
+                                : "border-border bg-surface text-foreground"
+                            }`}
+                          >
+                            {orderOpts.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        );
+                      })()}
                     </td>
                     <td>
                       <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
@@ -1231,17 +1542,30 @@ export function AdminOperations({
                       </td>
                       <td className="font-mono text-xs">{v.expires.split("-").reverse().join("/")}</td>
                       <td>
-                        <Badge
-                          tone={
-                            vStatus === "DANG_DIEN_RA"
-                              ? "success"
-                              : vStatus === "TAM_DUNG"
-                              ? "warning"
-                              : "neutral"
-                          }
-                        >
-                          {vStatus === "TAM_DUNG" ? "Tạm dừng" : vnLabel(vStatus)}
-                        </Badge>
+                        <div className="flex flex-col gap-1">
+                          <select
+                            aria-label={`Trạng thái voucher ${v.code}`}
+                            disabled={!v.promotionId || updatingVoucherId === v.promotionId}
+                            value={v.status || "DANG_DIEN_RA"}
+                            onChange={(e) => void handleChangeVoucherStatus(v, e.target.value)}
+                            className={`h-8 w-36 rounded-md border px-2 text-xs font-semibold outline-none transition-colors disabled:opacity-60 ${
+                              (v.status || "DANG_DIEN_RA") === "DANG_DIEN_RA"
+                                ? "border-success/40 bg-success-subtle text-success"
+                                : (v.status || "DANG_DIEN_RA") === "TAM_DUNG"
+                                ? "border-warning/40 bg-warning-subtle text-warning"
+                                : "border-border bg-muted text-muted-foreground"
+                            }`}
+                          >
+                            <option value="DANG_DIEN_RA">Đang diễn ra</option>
+                            <option value="TAM_DUNG">Tạm dừng</option>
+                            <option value="KET_THUC">Kết thúc</option>
+                          </select>
+                          {(vStatus === "HET_HAN" || vStatus === "HET_LUOT") && (
+                            <span className="text-[10px] font-medium text-muted-foreground">
+                              Hiển thị thực tế: {vnLabel(vStatus)}
+                            </span>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -1937,6 +2261,41 @@ export function AdminOperations({
                 </div>
               )}
 
+              {(selected.carrierName || selected.externalTrackingCode) && (
+                <div className="mt-2 rounded-lg border border-info/30 bg-info-subtle/40 p-3 text-xs space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+                      <Truck className="h-3.5 w-3.5 text-info" />
+                      Đối tác vận chuyển (3PL): {selected.carrierName || "Đơn vị ngoài"}
+                    </span>
+                    {selected.carrierTrackingUrl && (
+                      <a
+                        href={selected.carrierTrackingUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-semibold text-info underline hover:opacity-80"
+                      >
+                        Tra cứu vận đơn <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground">
+                    <span>
+                      Mã vận đơn:{" "}
+                      <strong className="font-mono text-foreground">
+                        {selected.externalTrackingCode || "Chưa nhập"}
+                      </strong>
+                    </span>
+                    {selected.carrierPhone && (
+                      <span>
+                        Hotline đối tác:{" "}
+                        <strong className="font-mono text-foreground">{selected.carrierPhone}</strong>
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+
             <div className="space-y-2 border-y border-border py-3">
               {selected.lines.map((l, idx) => (
                 <div
@@ -2527,6 +2886,227 @@ export function AdminOperations({
                     <Send className="h-3.5 w-3.5" />
                   )}
                   {broadcastSending ? "Đang gửi..." : "Gửi thông báo ngay"}
+                </Button>
+              </div>
+            </form>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {statusModal && (
+        <Dialog open onOpenChange={(open) => !open && !modalSubmitting && setStatusModal(null)}>
+          <DialogContent className="max-w-md">
+            <DialogTitle>
+              {statusModal.kind === "assign"
+                ? `Bàn giao đơn ${statusModal.order.id}`
+                : statusModal.kind === "cancel"
+                ? `Hủy đơn hàng ${statusModal.order.id}`
+                : statusModal.kind === "delivery_failed"
+                ? `Báo giao thất bại đơn ${statusModal.order.id}`
+                : statusModal.kind === "reopen"
+                ? `Mở lại giao hàng đơn ${statusModal.order.id}`
+                : statusModal.kind === "receive_return"
+                ? `Tiếp nhận hàng hoàn đơn ${statusModal.order.id}`
+                : statusModal.kind === "confirm_payment"
+                ? `Xác nhận thanh toán đơn ${statusModal.order.id}`
+                : `Xác nhận hoàn tiền đơn ${statusModal.order.id}`}
+            </DialogTitle>
+            <DialogDescription>
+              Thao tác này đi qua đúng quy trình nghiệp vụ của hệ thống (tồn kho, điểm thưởng, lịch sử kiểm toán).
+            </DialogDescription>
+            <form onSubmit={(e) => void handleSubmitStatusModal(e)} className="space-y-3 pt-2">
+              {statusModal.kind === "assign" && (
+                <>
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setModalAssignMode("shipper")}
+                      className={`rounded-md border p-2 font-semibold ${
+                        modalAssignMode === "shipper"
+                          ? "border-primary bg-accent-subtle text-foreground"
+                          : "border-border text-muted-foreground"
+                      }`}
+                    >
+                      Shipper nội bộ (Đà Nẵng)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setModalAssignMode("carrier")}
+                      className={`rounded-md border p-2 font-semibold ${
+                        modalAssignMode === "carrier"
+                          ? "border-primary bg-accent-subtle text-foreground"
+                          : "border-border text-muted-foreground"
+                      }`}
+                    >
+                      Đối tác 3PL (Ngoại tỉnh)
+                    </button>
+                  </div>
+                  {loadingAssignOptions ? (
+                    <p className="text-xs text-muted-foreground">Đang tải danh sách đơn vị giao hàng...</p>
+                  ) : modalAssignMode === "shipper" ? (
+                    <Field label="Chọn Shipper nội bộ">
+                      <select
+                        required
+                        className={inputClass}
+                        value={modalShipperId}
+                        onChange={(e) => setModalShipperId(e.target.value)}
+                      >
+                        <option value="">-- Chọn Shipper --</option>
+                        {assignShippers.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name} ({s.serviceAreas || "Nội thành Đà Nẵng"} · {s.activeOrdersCount ?? 0} đơn)
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                  ) : (
+                    <>
+                      <Field label="Chọn đối tác vận chuyển 3PL">
+                        <select
+                          required
+                          className={inputClass}
+                          value={modalCarrierId}
+                          onChange={(e) => setModalCarrierId(e.target.value)}
+                        >
+                          <option value="">-- Chọn đối tác --</option>
+                          {assignCarriers.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name} ({vnLabel(c.serviceType || "")})
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                      <Field label="Mã vận đơn đối tác (sẽ gửi cho khách tra cứu)">
+                        <input
+                          className={`${inputClass} font-mono`}
+                          placeholder="VD: GHN8849201"
+                          value={modalTrackingCode}
+                          onChange={(e) => setModalTrackingCode(e.target.value.toUpperCase())}
+                          maxLength={60}
+                        />
+                      </Field>
+                    </>
+                  )}
+                </>
+              )}
+
+              {statusModal.kind === "delivery_failed" && (
+                <>
+                  <Field label="Lý do giao thất bại">
+                    <select
+                      className={inputClass}
+                      value={modalFailCode}
+                      onChange={(e) => setModalFailCode(e.target.value)}
+                    >
+                      <option value="KHONG_NGHE_MAY">Khách không nghe máy</option>
+                      <option value="HEN_GIAO_LAI">Khách hẹn giao lại</option>
+                      <option value="SAI_DIA_CHI">Sai địa chỉ giao hàng</option>
+                      <option value="TU_CHOI_NHAN">Khách từ chối nhận hàng</option>
+                    </select>
+                  </Field>
+                  <Field label="Ghi chú chi tiết">
+                    <textarea
+                      className={`${inputClass} h-20 py-2`}
+                      placeholder="Ghi chú bổ sung (tùy chọn)..."
+                      value={modalReason}
+                      onChange={(e) => setModalReason(e.target.value)}
+                      maxLength={255}
+                    />
+                  </Field>
+                </>
+              )}
+
+              {(statusModal.kind === "cancel" || statusModal.kind === "reopen") && (
+                <Field label={statusModal.kind === "reopen" ? "Lý do mở lại đơn (bắt buộc)" : "Lý do hủy đơn"}>
+                  <textarea
+                    required={statusModal.kind === "reopen"}
+                    className={`${inputClass} h-20 py-2`}
+                    placeholder="Nhập lý do để lưu lịch sử kiểm toán..."
+                    value={modalReason}
+                    onChange={(e) => setModalReason(e.target.value)}
+                    maxLength={255}
+                  />
+                </Field>
+              )}
+
+              {statusModal.kind === "receive_return" && (
+                <>
+                  <label className="flex items-center gap-2 text-xs font-semibold">
+                    <input
+                      type="checkbox"
+                      checked={modalRestock}
+                      onChange={(e) => setModalRestock(e.target.checked)}
+                      className="h-4 w-4 accent-[var(--color-primary)]"
+                    />
+                    Hàng nguyên vẹn — nhập lại tồn kho bán ngay (bỏ chọn = chuyển kho hàng lỗi)
+                  </label>
+                  {statusModal.order.paid && (
+                    <Field label="Hình thức hoàn tiền cho khách">
+                      <select
+                        className={inputClass}
+                        value={modalRefundMethod}
+                        onChange={(e) => setModalRefundMethod(e.target.value as "CHUYEN_KHOAN" | "TIEN_MAT")}
+                      >
+                        <option value="CHUYEN_KHOAN">Chuyển khoản ngân hàng</option>
+                        <option value="TIEN_MAT">Tiền mặt</option>
+                      </select>
+                    </Field>
+                  )}
+                  <Field label="Ghi chú kiểm hàng hoàn">
+                    <input
+                      className={inputClass}
+                      placeholder="VD: Nguyên tem mác, đã kiểm đủ số lượng..."
+                      value={modalReason}
+                      onChange={(e) => setModalReason(e.target.value)}
+                      maxLength={255}
+                    />
+                  </Field>
+                </>
+              )}
+
+              {statusModal.kind === "confirm_payment" && (
+                <Field label="Mã giao dịch chuyển khoản ngân hàng (bắt buộc)">
+                  <input
+                    required
+                    className={`${inputClass} font-mono`}
+                    placeholder="VD: FT261211998877"
+                    value={modalTxRef}
+                    onChange={(e) => setModalTxRef(e.target.value)}
+                    maxLength={100}
+                  />
+                </Field>
+              )}
+
+              {statusModal.kind === "refund" && (
+                <>
+                  <Field label="Mã giao dịch hoàn tiền (tùy chọn)">
+                    <input
+                      className={`${inputClass} font-mono`}
+                      placeholder="VD: RF261211001"
+                      value={modalTxRef}
+                      onChange={(e) => setModalTxRef(e.target.value)}
+                      maxLength={100}
+                    />
+                  </Field>
+                  <Field label="Ghi chú hoàn tiền (tùy chọn)">
+                    <input
+                      className={inputClass}
+                      placeholder="Ghi chú đối soát hoàn tiền..."
+                      value={modalReason}
+                      onChange={(e) => setModalReason(e.target.value)}
+                      maxLength={255}
+                    />
+                  </Field>
+                </>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" disabled={modalSubmitting} onClick={() => setStatusModal(null)}>
+                  Hủy
+                </Button>
+                <Button type="submit" disabled={modalSubmitting} className="gap-1.5">
+                  {modalSubmitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  Xác nhận
                 </Button>
               </div>
             </form>

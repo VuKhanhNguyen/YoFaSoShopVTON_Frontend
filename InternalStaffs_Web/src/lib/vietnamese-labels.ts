@@ -34,7 +34,6 @@ export const VIETNAMESE_LABELS: Record<string, string> = {
   VIETQR_CHUYEN_KHOAN_ONLINE: "VietQR chuyển khoản online",
   TIEN_MAT_TAI_QUAY: "Tiền mặt tại quầy",
   VIETQR_TAI_QUAY: "VietQR tại quầy",
-  DIEM_THUONG: "Thanh toán bằng điểm thưởng",
 
   // Trạng thái tài khoản & khuyến mãi
   HOAT_DONG: "Hoạt động",
@@ -243,8 +242,7 @@ export const VIETNAMESE_LABELS: Record<string, string> = {
   HOAN_TIEN_TRA_HANG: "Hoàn tiền mặt trả hàng",
   CHI_VAN_HANH: "Chi vặt vận hành",
   CASH: "Tiền mặt tại quầy",
-  QR: "VietQR tại quầy", 
-  POINTS: "Thanh toán bằng điểm thưởng",
+  QR: "VietQR tại quầy",
 
   // Đơn vị vận chuyển 3PL & Vùng phí ship
   NOI_TINH: "Nội tỉnh",

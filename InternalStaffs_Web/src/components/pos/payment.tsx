@@ -25,10 +25,9 @@ export function Payment({
 }) {
   const due = orderDue(draft);
   const isZeroDue = due <= 0;
-  const isZeroByPoints = isZeroDue && draft.pointsUsed > 0;
   const vietQrBlocked = due > 0 && due < 10000;
   const { user } = useAuth();
-  const [method, setMethod] = useState<Method>(isZeroByPoints ? "POINTS" : "CASH");
+  const [method, setMethod] = useState<Method>("CASH");
   const [tendered, setTendered, tenderedMeta] = usePersistedState<string>(
     "pos:payment:tendered",
     "",
@@ -40,14 +39,10 @@ export function Payment({
   const [downloading, setDownloading] = useState(false);
 
   useEffect(() => {
-    if (isZeroByPoints && method !== "POINTS") {
-      setMethod("POINTS");
-    } else if (!isZeroByPoints && method === "POINTS") {
-      setMethod("CASH");
-    } else if (vietQrBlocked && method === "QR") {
+    if (vietQrBlocked && method === "QR") {
       setMethod("CASH");
     }
-  }, [isZeroByPoints, vietQrBlocked, method]);
+  }, [vietQrBlocked, method]);
 
   const handleAutoPrint = async (orderToPrint: Order) => {
     if (downloading) return;
@@ -100,7 +95,7 @@ export function Payment({
     if (submitting) return;
     setSubmitting(true);
     try {
-      const effectiveMethod: Method = isZeroByPoints ? "POINTS" : isZeroDue ? "CASH" : method;
+      const effectiveMethod: Method = isZeroDue ? "CASH" : method;
       const res = await onComplete(
         effectiveMethod,
         isZeroDue ? 0 : effectiveMethod === "CASH" ? cash : due
@@ -123,9 +118,7 @@ export function Payment({
           <CheckCircle2 className="h-5 w-5 shrink-0" />
           <span>
             Đã lưu &amp; thanh toán thành công (
-            {completed.method === "POINTS"
-              ? "Thanh toán bằng điểm thưởng"
-              : completed.method === "CASH"
+            {completed.method === "CASH"
               ? "Tiền mặt"
               : completed.method === "QR"
               ? "VietQR chuyển khoản"
@@ -142,7 +135,7 @@ export function Payment({
             disabled={downloading}
           >
             {downloading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-            Tải hóa đơn PDF A5 (Ctrl + P)
+            Tải hóa đơn PDF A5
           </Button>
           <Button
             variant="outline"
@@ -150,7 +143,7 @@ export function Payment({
             onClick={() => onPrint(completed)}
           >
             <Printer className="h-4 w-4" />
-            In trực tiếp trình duyệt
+            In hóa đơn
           </Button>
         </div>
 
@@ -170,7 +163,7 @@ export function Payment({
         {isZeroDue ? (
           <Button variant="default" aria-pressed className="h-12 justify-start gap-2" disabled={submitting}>
             <Sparkles className="h-4 w-4" />
-            {isZeroByPoints ? "Điểm thưởng (0 đ)" : "Ưu đãi 100% (0 đ)"}
+            Ưu đãi 100% (0 đ)
           </Button>
         ) : (
           (
@@ -220,8 +213,8 @@ export function Payment({
           <div className="space-y-3 rounded-xl border border-success/40 bg-success-subtle/60 p-5 text-sm">
             <div className="flex items-center gap-2 font-bold text-success">
               <Sparkles className="h-5 w-5" />
-              {isZeroByPoints
-                ? "Đã khấu trừ 100% bằng điểm thưởng & ưu đãi (0 đ)"
+              {draft.pointsUsed > 0
+                ? "Ưu đãi & điểm thưởng đã khấu trừ 100% giá trị đơn (0 đ)"
                 : "Ưu đãi đã giảm 100% giá trị hóa đơn (0 đ)"}
             </div>
             <p className="text-xs text-muted-foreground">
