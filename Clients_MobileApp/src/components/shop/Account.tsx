@@ -15,6 +15,7 @@ import * as ImagePicker from "expo-image-picker";
 import { File as ExpoFile } from "expo-file-system";
 import { Ionicons } from "@expo/vector-icons";
 import { useSession } from "@/lib/session";
+import { useAppUpdater } from "@/lib/app-updater";
 import { useResource } from "@/hooks/use-resource";
 import { api, publicUrl } from "@/lib/api";
 import type { Row, User } from "@/lib/models";
@@ -64,6 +65,13 @@ function formatPromoDate(raw: unknown): string {
 
 export const Account = memo(function Account() {
   const { user, setUser, signOut } = useSession();
+  const {
+    installedVersion,
+    availableUpdate,
+    status: updateStatus,
+    checkForUpdate,
+    openUpdateModal,
+  } = useAppUpdater();
   const ordersState = useResource<Row[]>(user ? "/orders" : null);
   const promotionsState = useResource<Row[]>(user ? "/promotions?channel=ONLINE" : null);
 
@@ -180,6 +188,25 @@ export const Account = memo(function Account() {
     setToast("Tính năng sẽ sớm ra mắt");
     setTimeout(() => setToast(""), 1800);
   };
+
+  const handleCheckUpdate = useCallback(async () => {
+    if (updateStatus === "downloading" || availableUpdate) {
+      openUpdateModal();
+      return;
+    }
+    const res = await checkForUpdate({ manual: true });
+    if (res.status === "up-to-date" || res.status === "error" || res.status === "unsupported") {
+      setToast(res.message);
+      setTimeout(() => setToast(""), 3200);
+    }
+  }, [availableUpdate, checkForUpdate, openUpdateModal, updateStatus]);
+
+  const updateRowSub =
+    updateStatus === "checking"
+      ? "Đang kiểm tra phiên bản mới..."
+      : availableUpdate
+        ? `Có bản mới v${availableUpdate.versionName} · Chạm để cập nhật`
+        : `Phiên bản hiện tại: v${installedVersion.versionName}`;
 
   const getInitials = (name?: string) => {
     if (!name) return "KH";
@@ -590,12 +617,34 @@ export const Account = memo(function Account() {
                     sub: "Hotline / Zalo 0795 605 214",
                     action: () => router.push("/support"),
                   },
+                  ...(Platform.OS === "android"
+                    ? [
+                        {
+                          icon: "cloud-download-outline" as const,
+                          title: "Cập nhật ứng dụng",
+                          sub: updateRowSub,
+                          highlight: Boolean(availableUpdate),
+                          action: () => void handleCheckUpdate(),
+                        },
+                      ]
+                    : []),
                 ].map((m, i) => (
                   <ScalePressable key={i} activeScale={0.98} onPress={m.action} style={[st.menuRow, i > 0 && st.menuRowDivider]}>
-                    <Ionicons name={m.icon} size={20} color={Colors.primary} />
+                    <Ionicons
+                      name={m.icon}
+                      size={20}
+                      color={"highlight" in m && m.highlight ? Colors.champagneDeep : Colors.primary}
+                    />
                     <View style={{ flex: 1 }}>
                       <Text style={st.menuRowTitle}>{m.title}</Text>
-                      <Text style={st.menuRowSub}>{m.sub}</Text>
+                      <Text
+                        style={[
+                          st.menuRowSub,
+                          "highlight" in m && m.highlight && { color: Colors.champagneDeep, fontFamily: Fonts.sansSemiBold },
+                        ]}
+                      >
+                        {m.sub}
+                      </Text>
                     </View>
                     <Ionicons name="chevron-forward" size={18} color={Colors.textMuted} />
                   </ScalePressable>
@@ -719,12 +768,34 @@ export const Account = memo(function Account() {
                     sub: "Tiên phong thời trang thông minh tích hợp AI VTON",
                     action: () => router.push({ pathname: "/support", params: { section: "about" } }),
                   },
+                  ...(Platform.OS === "android"
+                    ? [
+                        {
+                          icon: "cloud-download-outline" as const,
+                          title: "Cập nhật ứng dụng",
+                          sub: updateRowSub,
+                          highlight: Boolean(availableUpdate),
+                          action: () => void handleCheckUpdate(),
+                        },
+                      ]
+                    : []),
                 ].map((m, i) => (
                   <Pressable key={i} onPress={m.action} style={[st.menuRow, i > 0 && st.menuRowDivider]}>
-                    <Ionicons name={m.icon} size={20} color={Colors.primary} />
+                    <Ionicons
+                      name={m.icon}
+                      size={20}
+                      color={"highlight" in m && m.highlight ? Colors.champagneDeep : Colors.primary}
+                    />
                     <View style={{ flex: 1 }}>
                       <Text style={st.menuRowTitle}>{m.title}</Text>
-                      <Text style={st.menuRowSub}>{m.sub}</Text>
+                      <Text
+                        style={[
+                          st.menuRowSub,
+                          "highlight" in m && m.highlight && { color: Colors.champagneDeep, fontFamily: Fonts.sansSemiBold },
+                        ]}
+                      >
+                        {m.sub}
+                      </Text>
                     </View>
                     <Ionicons name="chevron-forward" size={18} color={Colors.textMuted} />
                   </Pressable>
@@ -735,7 +806,7 @@ export const Account = memo(function Account() {
         )}
 
         <Text style={st.footerVersionText}>
-          YoFaSo Shop Mobile v1.1.0 · Powered by Vision AI  Trải nghiệm thời trang thông minh tích hợp AI VTON
+          YoFaSo Shop Mobile v{installedVersion.versionName} · Powered by Vision AI  Trải nghiệm thời trang thông minh tích hợp AI VTON
         </Text>
       
       </ScrollView>

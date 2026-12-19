@@ -304,13 +304,6 @@ export default function ProductDetailScreen() {
     hasDiscount && originalPrice ? Math.round((1 - productPrice / originalPrice) * 100) : 0;
   const productDesc = p?.description || "";
   const productMaterial = p?.material || "";
-  const productSpecs = [
-    p?.material ? `Chất liệu: ${p.material}` : null,
-    p?.fit ? `Phom dáng: ${p.fit}` : null,
-    p?.pattern ? `Họa tiết: ${p.pattern}` : null,
-    p?.length ? `Chiều dài: ${p.length}` : null,
-    p?.waist ? `Kiểu cạp: ${p.waist}` : null,
-  ].filter((item): item is string => Boolean(item));
 
   const activeSku = currentVariantByOption?.sku || activeColor.sku || p?.sku || `YFS-${id}`;
 
@@ -776,16 +769,6 @@ export default function ProductDetailScreen() {
               >
                 {productDesc}
               </Text>
-              {productSpecs.length > 0 && descExpanded && (
-                <View style={st.bulletList}>
-                  {productSpecs.map((item, idx) => (
-                    <View key={idx} style={st.bulletRow}>
-                      <View style={st.bulletDot} />
-                      <Text style={st.bulletText}>{item}</Text>
-                    </View>
-                  ))}
-                </View>
-              )}
               <Pressable
                 onPress={() => setDescExpanded(!descExpanded)}
                 style={st.expandBtn}
@@ -1439,29 +1422,6 @@ const st = StyleSheet.create({
     color: Colors.textSecondary,
     lineHeight: 20,
     marginTop: 6,
-  },
-  bulletList: {
-    gap: 6,
-    marginTop: 8,
-  },
-  bulletRow: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 8,
-  },
-  bulletDot: {
-    width: 4,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: Colors.champagneDeep,
-    marginTop: 8,
-  },
-  bulletText: {
-    flex: 1,
-    fontSize: 12.5,
-    fontFamily: "Jakarta",
-    color: Colors.textSecondary,
-    lineHeight: 19,
   },
   expandBtn: {
     flexDirection: "row",
