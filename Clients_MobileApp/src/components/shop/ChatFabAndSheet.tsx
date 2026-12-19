@@ -108,6 +108,16 @@ interface ChatMessageItem {
   } | null;
 }
 
+interface ChatSessionSummary {
+  sessionId: string;
+  title: string;
+  lastMessage?: string | null;
+  lastSenderRole?: string | null;
+  messageCount: number;
+  startedAt?: string | null;
+  lastMessageAt?: string | null;
+}
+
 const WELCOME_PROMPTS = [
   "YoFi là ai? Giới thiệu về shop nhé!",
   "Shop có áo polo nam không?",
@@ -126,6 +136,72 @@ function formatTimeShort(raw?: string) {
   if (Number.isNaN(dt.getTime())) return "";
   return dt.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
 }
+
+function formatSessionTime(raw?: string | null) {
+  if (!raw) return "";
+  const dt = new Date(String(raw).replace(" ", "T"));
+  if (Number.isNaN(dt.getTime())) return "";
+  const now = new Date();
+  const sameDay =
+    dt.getFullYear() === now.getFullYear() &&
+    dt.getMonth() === now.getMonth() &&
+    dt.getDate() === now.getDate();
+  const hm = dt.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+  if (sameDay) return hm;
+  const dm = dt.toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit" });
+  return `${hm} · ${dm}`;
+}
+
+const SessionHistoryRow = memo(function SessionHistoryRow({
+  item,
+  active,
+  onSelect,
+}: {
+  item: ChatSessionSummary;
+  active: boolean;
+  onSelect: (sessionId: string) => void;
+}) {
+  return (
+    <ScalePressable
+      accessibilityRole="button"
+      accessibilityLabel={`Mở phiên chat ${item.title}`}
+      activeScale={0.98}
+      onPress={() => onSelect(item.sessionId)}
+      style={[st.sessionCard, active && st.sessionCardActive]}
+    >
+      <View style={[st.sessionIconWrap, active && st.sessionIconWrapActive]}>
+        <Ionicons
+          name={active ? "chatbubble" : "chatbubble-ellipses-outline"}
+          size={17}
+          color={active ? "#FFFFFF" : Colors.champagneDeep}
+        />
+      </View>
+      <View style={st.sessionBody}>
+        <View style={st.sessionTitleRow}>
+          <Text style={st.sessionTitle} numberOfLines={1}>
+            {item.title || "Cuộc trò chuyện với YoFi"}
+          </Text>
+          {active && (
+            <View style={st.sessionActiveBadge}>
+              <Text style={st.sessionActiveBadgeText}>Đang mở</Text>
+            </View>
+          )}
+        </View>
+        {!!item.lastMessage && (
+          <Text style={st.sessionPreview} numberOfLines={1}>
+            {item.lastSenderRole === "TRO_LY_AI" ? "YoFi: " : "Bạn: "}
+            {item.lastMessage}
+          </Text>
+        )}
+        <Text style={st.sessionMeta}>
+          {item.messageCount} tin nhắn
+          {item.lastMessageAt ? ` · ${formatSessionTime(item.lastMessageAt)}` : ""}
+        </Text>
+      </View>
+      <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} />
+    </ScalePressable>
+  );
+});
 
 /**
  * Bong bóng Chat nổi kiểu Messenger (không thể ẩn/xóa):
@@ -271,7 +347,10 @@ export const ChatSheetModal = memo(function ChatSheetModal() {
     closeChat,
     origin,
     aiSessionId,
+    selectAiSession,
     resetAiSession,
+    guestSessionIds,
+    rememberGuestSession,
     prefill,
     clearPrefill,
     attachedOrderId,
@@ -297,6 +376,10 @@ export const ChatSheetModal = memo(function ChatSheetModal() {
   const [zoomImageSource, setZoomImageSource] = useState<{ uri: string; headers?: Record<string, string> } | null>(null);
   const [supportEmailTarget, setSupportEmailTarget] = useState<string | null>(null);
   const [errorText, setErrorText] = useState("");
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [sessions, setSessions] = useState<ChatSessionSummary[]>([]);
+  const [loadingSessions, setLoadingSessions] = useState(false);
+  const [sessionsError, setSessionsError] = useState("");
 
   const listRef = useRef<FlatList<ChatMessageItem> | null>(null);
   const shouldAutoScrollRef = useRef(true);
@@ -394,12 +477,47 @@ export const ChatSheetModal = memo(function ChatSheetModal() {
     [channel, user, aiSessionId, setUnreadShopCount],
   );
 
+  const loadSessions = useCallback(async () => {
+    setLoadingSessions(true);
+    setSessionsError("");
+    try {
+      if (!user && guestSessionIds.length === 0) {
+        setSessions([]);
+        return;
+      }
+      const qs = user
+        ? "?limit=30"
+        : `?sessionIds=${encodeURIComponent(guestSessionIds.join(","))}&limit=30`;
+      const res = await api<{ items?: ChatSessionSummary[] }>(`/chat/sessions${qs}`);
+      setSessions(res.items || []);
+    } catch (e: any) {
+      setSessionsError(e?.message || "Chưa tải được danh sách phiên chat cũ.");
+    } finally {
+      setLoadingSessions(false);
+    }
+  }, [user, guestSessionIds]);
+
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setHistoryOpen(false);
+      return;
+    }
     setErrorText("");
     shouldAutoScrollRef.current = true;
     void loadMessages(false);
   }, [isOpen, channel, aiSessionId, loadMessages]);
+
+  useEffect(() => {
+    if (channel !== "TRO_LY_AI" && historyOpen) {
+      setHistoryOpen(false);
+    }
+  }, [channel, historyOpen]);
+
+  useEffect(() => {
+    if (isOpen && channel === "TRO_LY_AI" && historyOpen) {
+      void loadSessions();
+    }
+  }, [isOpen, channel, historyOpen, loadSessions]);
 
   // Smart polling 3.5s trên kênh Live Chat Chủ shop khi dialog đang mở
   useEffect(() => {
@@ -507,6 +625,9 @@ export const ChatSheetModal = memo(function ChatSheetModal() {
           const added = [res.userMessage, ...(res.replyMessage ? [res.replyMessage] : [])];
           return [...withoutTmp, ...added];
         });
+        if (channel === "TRO_LY_AI" && !user) {
+          rememberGuestSession(aiSessionId);
+        }
         if (attachedOrderId || attachedVtonSessionId) {
           clearContextAttachment();
         }
@@ -526,10 +647,43 @@ export const ChatSheetModal = memo(function ChatSheetModal() {
       draft,
       pendingImageKey,
       aiSessionId,
+      rememberGuestSession,
       attachedOrderId,
       attachedVtonSessionId,
       clearContextAttachment,
     ],
+  );
+
+  const handleStartNewSession = useCallback(() => {
+    setHistoryOpen(false);
+    setErrorText("");
+    if (messages.length > 0) {
+      resetAiSession();
+      setMessages([]);
+    }
+  }, [messages.length, resetAiSession]);
+
+  const handleSelectSession = useCallback(
+    (sessionId: string) => {
+      setHistoryOpen(false);
+      setErrorText("");
+      if (sessionId !== aiSessionId) {
+        setMessages([]);
+        selectAiSession(sessionId);
+      }
+    },
+    [aiSessionId, selectAiSession],
+  );
+
+  const renderSessionItem = useCallback(
+    ({ item }: { item: ChatSessionSummary }) => (
+      <SessionHistoryRow
+        item={item}
+        active={item.sessionId === aiSessionId}
+        onSelect={handleSelectSession}
+      />
+    ),
+    [aiSessionId, handleSelectSession],
   );
 
   const tabOptions = useMemo(
@@ -777,7 +931,13 @@ export const ChatSheetModal = memo(function ChatSheetModal() {
       animationType="none"
       statusBarTranslucent
       navigationBarTranslucent
-      onRequestClose={closeChat}
+      onRequestClose={() => {
+        if (historyOpen) {
+          setHistoryOpen(false);
+        } else {
+          closeChat();
+        }
+      }}
     >
       <View
         style={[st.modalRoot, { paddingBottom: effectiveKbHeight }]}
@@ -809,17 +969,43 @@ export const ChatSheetModal = memo(function ChatSheetModal() {
             </View>
 
             {channel === "TRO_LY_AI" && (
-              <ScalePressable
-                accessibilityLabel="Tạo đoạn chat mới với YoFi"
-                onPress={() => {
-                  resetAiSession();
-                  setMessages([]);
-                }}
-                style={st.headerPillBtn}
-              >
-                <Ionicons name="add" size={16} color={Colors.primary} />
-                <Text style={st.headerPillText}>Mới</Text>
-              </ScalePressable>
+              <View style={st.headerActionsRow}>
+                <ScalePressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Xem các phiên chat cũ với YoFi"
+                  hitSlop={6}
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    setHistoryOpen((prev) => !prev);
+                  }}
+                  style={[st.headerPillBtn, historyOpen && st.headerPillBtnActive]}
+                >
+                  <Ionicons
+                    name="time-outline"
+                    size={16}
+                    color={historyOpen ? Colors.champagneDeep : Colors.primary}
+                  />
+                  <Text
+                    style={[
+                      st.headerPillText,
+                      historyOpen && st.headerPillTextActive,
+                    ]}
+                  >
+                    Lịch sử
+                  </Text>
+                </ScalePressable>
+
+                <ScalePressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Tạo đoạn chat mới với YoFi"
+                  hitSlop={6}
+                  onPress={handleStartNewSession}
+                  style={st.headerPillBtn}
+                >
+                  <Ionicons name="add" size={16} color={Colors.primary} />
+                  <Text style={st.headerPillText}>Mới</Text>
+                </ScalePressable>
+              </View>
             )}
 
             <ScalePressable
@@ -861,7 +1047,79 @@ export const ChatSheetModal = memo(function ChatSheetModal() {
           )}
 
           {/* Nội dung chính */}
-          {channel === "CHU_SHOP" && !user ? (
+          {channel === "TRO_LY_AI" && historyOpen ? (
+            <View style={st.historyPanel}>
+              <View style={st.historyHeaderRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={st.historyTitle}>Phiên trò chuyện cũ</Text>
+                  <Text style={st.historySub}>
+                    Chọn một phiên để tiếp tục trò chuyện cùng YoFi
+                  </Text>
+                </View>
+                <ScalePressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Tạo phiên chat mới"
+                  onPress={handleStartNewSession}
+                  style={st.historyNewBtn}
+                >
+                  <Ionicons name="add" size={16} color="#FFFFFF" />
+                  <Text style={st.historyNewBtnText}>Phiên mới</Text>
+                </ScalePressable>
+              </View>
+
+              {!!sessionsError && (
+                <View style={st.historyErrorBox}>
+                  <Text style={st.errorBannerText}>{sessionsError}</Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Thử tải lại danh sách phiên chat"
+                    onPress={() => void loadSessions()}
+                    style={st.historyRetryBtn}
+                  >
+                    <Text style={st.historyRetryText}>Thử lại</Text>
+                  </Pressable>
+                </View>
+              )}
+
+              <FlatList
+                data={sessions}
+                keyExtractor={(item) => item.sessionId}
+                renderItem={renderSessionItem}
+                style={st.list}
+                contentContainerStyle={[
+                  st.historyListContent,
+                  sessions.length === 0 && st.listContentEmpty,
+                ]}
+                showsVerticalScrollIndicator={false}
+                ListEmptyComponent={
+                  loadingSessions ? (
+                    <View style={st.centerBox}>
+                      <ActivityIndicator color={Colors.champagneDeep} />
+                      <Text style={st.emptySub}>Đang tải các phiên trò chuyện cũ…</Text>
+                    </View>
+                  ) : (
+                    <View style={st.emptyWrap}>
+                      <View style={st.emptyIcon}>
+                        <Ionicons name="time-outline" size={28} color={Colors.champagneDeep} />
+                      </View>
+                      <Text style={st.emptyTitle}>Chưa có phiên trò chuyện nào</Text>
+                      <Text style={st.emptySub}>
+                        Các cuộc trò chuyện với YoFi sẽ tự động được lưu tại đây để bạn mở lại bất cứ lúc nào.
+                      </Text>
+                      <ScalePressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Bắt đầu trò chuyện mới"
+                        onPress={handleStartNewSession}
+                        style={st.guestLoginBtn}
+                      >
+                        <Text style={st.guestLoginBtnText}>Bắt đầu trò chuyện mới</Text>
+                      </ScalePressable>
+                    </View>
+                  )
+                }
+              />
+            </View>
+          ) : channel === "CHU_SHOP" && !user ? (
             <View style={st.guestShopBox}>
               <View style={st.guestShopIcon}>
                 <Ionicons name="chatbubbles-outline" size={30} color={Colors.champagneDeep} />
@@ -1179,6 +1437,11 @@ const st = StyleSheet.create({
     color: Colors.textSecondary,
     marginTop: 2,
   },
+  headerActionsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
   headerPillBtn: {
     flexDirection: "row",
     alignItems: "center",
@@ -1190,10 +1453,145 @@ const st = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.borderHairline,
   },
+  headerPillBtnActive: {
+    backgroundColor: Colors.champagneSubtle,
+    borderColor: Colors.champagne,
+  },
   headerPillText: {
     fontFamily: Fonts.sansSemiBold,
     fontSize: 12,
     color: Colors.primary,
+  },
+  headerPillTextActive: {
+    color: Colors.champagneDeep,
+  },
+  historyPanel: {
+    flex: 1,
+    paddingTop: 4,
+    paddingBottom: 12,
+  },
+  historyHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    marginBottom: 10,
+  },
+  historyTitle: {
+    fontFamily: Fonts.sansSemiBold,
+    fontSize: 15,
+    color: Colors.primary,
+  },
+  historySub: {
+    fontFamily: Fonts.sans,
+    fontSize: 11.5,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  historyNewBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: Colors.primary,
+    paddingHorizontal: 12,
+    minHeight: 40,
+    borderRadius: Radii.full,
+  },
+  historyNewBtnText: {
+    fontFamily: Fonts.sansSemiBold,
+    fontSize: 12,
+    color: "#FFFFFF",
+  },
+  historyErrorBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    backgroundColor: Colors.statusDangerSubtle,
+    borderRadius: Radii.md,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginBottom: 8,
+  },
+  historyRetryBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: Radii.sm,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.borderHairline,
+  },
+  historyRetryText: {
+    fontFamily: Fonts.sansSemiBold,
+    fontSize: 11.5,
+    color: Colors.primary,
+  },
+  historyListContent: {
+    paddingBottom: 16,
+    gap: 8,
+  },
+  sessionCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    minHeight: 64,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.borderHairline,
+    borderRadius: Radii.lg,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+  },
+  sessionCardActive: {
+    backgroundColor: Colors.champagneSubtle,
+    borderColor: Colors.champagne,
+  },
+  sessionIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: Colors.champagneSubtle,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  sessionIconWrapActive: {
+    backgroundColor: Colors.primary,
+  },
+  sessionBody: {
+    flex: 1,
+    gap: 2,
+  },
+  sessionTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  sessionTitle: {
+    flex: 1,
+    fontFamily: Fonts.sansSemiBold,
+    fontSize: 13.5,
+    color: Colors.primary,
+  },
+  sessionActiveBadge: {
+    backgroundColor: Colors.primary,
+    borderRadius: Radii.full,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  sessionActiveBadgeText: {
+    fontFamily: Fonts.mono,
+    fontSize: 9.5,
+    color: "#FFFFFF",
+  },
+  sessionPreview: {
+    fontFamily: Fonts.sans,
+    fontSize: 12,
+    color: Colors.textSecondary,
+  },
+  sessionMeta: {
+    fontFamily: Fonts.mono,
+    fontSize: 10.5,
+    color: Colors.textMuted,
+    marginTop: 1,
   },
   closeBtn: {
     width: 40,
