@@ -31,6 +31,8 @@ jobs:
 
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
 
       - name: Validate required GitHub Secrets
         env:
@@ -163,6 +165,9 @@ jobs:
           npx expo prebuild --platform android --clean --no-install
           grep -q "YOFASO_UPLOAD_STORE_FILE" android/app/build.gradle
           test -f android/app/src/main/assets/gesture_recognizer.task
+          grep -q "REQUEST_INSTALL_PACKAGES" android/app/src/main/AndroidManifest.xml
+          test -f android/app/src/main/java/com/yofaso/shop/updater/AppUpdateModule.kt
+          test -f android/app/src/main/res/xml/app_update_file_paths.xml
 
       - name: Build 64-bit Release APK (arm64-v8a)
         working-directory: Clients_MobileApp/android
@@ -183,7 +188,11 @@ jobs:
       - name: Verify APK signature, version metadata, and checksum
         working-directory: Clients_MobileApp/android
         env:
+          TAG_NAME: ${{ steps.meta.outputs.tag_name }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
           APK_NAME: ${{ steps.meta.outputs.apk_name }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           APK_PATH="app/build/outputs/apk/release/app-release.apk"
           test -f "$APK_PATH"
@@ -205,7 +214,38 @@ jobs:
 
           cp "$APK_PATH" "${RUNNER_TEMP}/${APK_NAME}"
           (cd "$RUNNER_TEMP" && sha256sum "$APK_NAME" > "${APK_NAME}.sha256")
-          ls -lh "${RUNNER_TEMP}/${APK_NAME}" "${RUNNER_TEMP}/${APK_NAME}.sha256"
+          node <<'EOF'
+          const fs = require("fs");
+          const path = require("path");
+          const { execSync } = require("child_process");
+          const runnerTemp = process.env.RUNNER_TEMP;
+          const apkName = process.env.APK_NAME;
+          const tagName = process.env.TAG_NAME;
+          const repo = process.env.GITHUB_REPOSITORY;
+          const apkPath = path.join(runnerTemp, apkName);
+          const shaRaw = fs.readFileSync(path.join(runnerTemp, `${apkName}.sha256`), "utf8").trim();
+          const sha256 = shaRaw.split(/\s+/)[0];
+          let notes = "";
+          try {
+            notes = execSync('git log -n 5 --no-merges --pretty=format:"- %s"', {
+              encoding: "utf8",
+            }).trim();
+          } catch {}
+          const manifest = {
+            tagName,
+            versionName: process.env.VERSION_NAME,
+            versionCode: Number(process.env.VERSION_CODE),
+            apkName,
+            apkUrl: `https://github.com/${repo}/releases/download/${encodeURIComponent(tagName)}/${encodeURIComponent(apkName)}`,
+            apkSize: fs.statSync(apkPath).size,
+            sha256,
+            publishedAt: new Date().toISOString(),
+            releaseUrl: `https://github.com/${repo}/releases/tag/${encodeURIComponent(tagName)}`,
+            notes,
+          };
+          fs.writeFileSync(path.join(runnerTemp, "latest.json"), JSON.stringify(manifest, null, 2) + "\n");
+          EOF
+          ls -lh "${RUNNER_TEMP}/${APK_NAME}" "${RUNNER_TEMP}/${APK_NAME}.sha256" "${RUNNER_TEMP}/latest.json"
 
       - name: Upload APK build artifact
         uses: actions/upload-artifact@v4
@@ -214,6 +254,7 @@ jobs:
           path: |
             ${{ runner.temp }}/${{ steps.meta.outputs.apk_name }}
             ${{ runner.temp }}/${{ steps.meta.outputs.apk_name }}.sha256
+            ${{ runner.temp }}/latest.json
           retention-days: 14
 
       - name: Publish GitHub Release
@@ -233,6 +274,7 @@ jobs:
           files: |
             ${{ runner.temp }}/${{ steps.meta.outputs.apk_name }}
             ${{ runner.temp }}/${{ steps.meta.outputs.apk_name }}.sha256
+            ${{ runner.temp }}/latest.json
 
       - name: Clean up sensitive temporary files
         if: always()

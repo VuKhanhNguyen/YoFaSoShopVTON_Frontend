@@ -79,7 +79,8 @@
         }
       ],
       "./plugins/withHandGestureCamera",
-      "./plugins/withAndroidReleaseSigning"
+      "./plugins/withAndroidReleaseSigning",
+      "./plugins/withAndroidAppUpdater"
     ],
     "experiments": {
       "typedRoutes": true,
