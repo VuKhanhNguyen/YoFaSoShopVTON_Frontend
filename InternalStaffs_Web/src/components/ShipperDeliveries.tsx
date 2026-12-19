@@ -1555,7 +1555,7 @@ function SettleView({
                       <Download className="h-4 w-4" />
                       {downloadingQr
                         ? "Đang lưu ảnh QR..."
-                        : "Tải ảnh mã QR về máy (mở App Ngân hàng chọn từ Thư viện)"}
+                        : "Tải ảnh mã QR về máy"}
                     </Button>
 
                     <div className="space-y-1.5 rounded-lg border border-border bg-surface p-2.5 text-xs">
@@ -1625,7 +1625,7 @@ function SettleView({
                   <Undo2 className="h-5 w-5" />
                   {submitting
                     ? "ĐANG TẠO PHIẾU QUYẾT TOÁN..."
-                    : `GỬI PHIẾU NỘP ${vnd(unsettledAmount)} (${vnLabel(method).toUpperCase()})`}
+                    : `NỘP ${vnd(unsettledAmount)} (${vnLabel(method).toUpperCase()})`}
                 </Button>
               </>
             ) : (
