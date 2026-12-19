@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ExternalLink,
+  Image as ImageIcon,
   Info,
   Loader2,
   Lock,
@@ -215,6 +216,8 @@ export function AdminOperations({
 
   const [photo, setPhoto] = useState(false);
   const [currentPhoto, setCurrentPhoto] = useState<string | null>(null);
+  const [failedReviewPhotos, setFailedReviewPhotos] = useState<Record<string, boolean>>({});
+  const [reviewPhotoNonce, setReviewPhotoNonce] = useState<Record<string, number>>({});
   const [replySaved, setReplySaved] = useState<string | null>(null);
   const [replyDrafts, setReplyDrafts] = usePersistedState<Record<string, string>>(
     "admin:review-replies",
@@ -231,6 +234,8 @@ export function AdminOperations({
         flags: string[];
         needsAttention: boolean;
         suggestedReplies: string[];
+        hasPhoto?: boolean;
+        imageChecked?: boolean;
       }
     >
   >({});
@@ -243,6 +248,8 @@ export function AdminOperations({
         flags: string[];
         needsAttention: boolean;
         suggestedReplies: string[];
+        hasPhoto?: boolean;
+        imageChecked?: boolean;
       }>("/admin/ai/review-assist", "POST", { reviewId });
       setReviewAiMap((prev) => ({ ...prev, [reviewId]: res }));
       pushToast({ tone: "success", title: "YoFi đã phân tích đánh giá và gợi ý câu trả lời" });
@@ -1777,6 +1784,11 @@ export function AdminOperations({
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
+                  {r.photoUrl && (
+                    <Badge tone={r.status === "CHO_DUYET" ? "warning" : "info"}>
+                      {r.status === "CHO_DUYET" ? "Có ảnh · Cần duyệt" : "Có ảnh đính kèm"}
+                    </Badge>
+                  )}
                   <Badge tone={r.verified ? "success" : "danger"}>
                     {r.verified ? "Đã mua hàng xác thực" : "Chưa xác thực"}
                   </Badge>
@@ -1808,22 +1820,58 @@ export function AdminOperations({
               <p className="text-sm leading-relaxed break-words whitespace-pre-wrap">“{r.comment}”</p>
               <div className="my-4 flex flex-wrap items-start gap-4">
                 {r.photoUrl && (
-                  <Button
-                    variant="catalog"
-                    className="h-auto p-1 shrink-0"
-                    aria-label="Xem ảnh đánh giá thực tế"
-                    onClick={() => {
-                      setCurrentPhoto(catalogImage(r.photoUrl));
-                      setPhoto(true);
-                    }}
-                  >
-                    <img
-                      src={catalogImage(r.photoUrl)}
-                      alt="Ảnh thực tế sản phẩm"
-                      className="h-[72px] w-[72px] rounded-md border border-border object-cover"
-                      loading="lazy"
-                    />
-                  </Button>
+                  <div className="shrink-0 space-y-1.5">
+                    {failedReviewPhotos[r.id] ? (
+                      <div className="flex h-28 w-28 flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-border bg-muted p-2 text-center">
+                        <ImageIcon className="h-5 w-5 text-muted-foreground" />
+                        <span className="text-[11px] leading-tight text-muted-foreground">
+                          Chưa tải được ảnh
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFailedReviewPhotos((prev) => ({ ...prev, [r.id]: false }));
+                            setReviewPhotoNonce((prev) => ({ ...prev, [r.id]: (prev[r.id] || 0) + 1 }));
+                          }}
+                          className="rounded border border-border bg-surface px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted"
+                        >
+                          Tải lại
+                        </button>
+                      </div>
+                    ) : (
+                      <Button
+                        variant="catalog"
+                        className="group relative h-auto overflow-hidden rounded-lg border border-border p-1"
+                        aria-label="Phóng to kiểm duyệt ảnh đánh giá"
+                        onClick={() => {
+                          const base = catalogImage(r.photoUrl);
+                          const nonce = reviewPhotoNonce[r.id];
+                          setCurrentPhoto(nonce ? `${base}?r=${nonce}` : base);
+                          setPhoto(true);
+                        }}
+                      >
+                        <img
+                          src={
+                            reviewPhotoNonce[r.id]
+                              ? `${catalogImage(r.photoUrl)}?r=${reviewPhotoNonce[r.id]}`
+                              : catalogImage(r.photoUrl)
+                          }
+                          alt="Ảnh thực tế sản phẩm do khách tải lên"
+                          className="h-28 w-28 rounded-md object-cover transition-transform group-hover:scale-[1.03]"
+                          loading="lazy"
+                          onError={() =>
+                            setFailedReviewPhotos((prev) => ({ ...prev, [r.id]: true }))
+                          }
+                        />
+                        <span className="pointer-events-none absolute inset-x-1 bottom-1 rounded-b-md bg-foreground/75 px-1.5 py-0.5 text-center text-[10px] font-medium text-background">
+                          Bấm phóng to
+                        </span>
+                      </Button>
+                    )}
+                    <p className="text-center text-[11px] text-muted-foreground">
+                      Ảnh khách đính kèm
+                    </p>
+                  </div>
                 )}
                 <div className="min-w-0 flex-1">
                   <Field label="Phản hồi chính thức từ YoFaSo">
@@ -1903,6 +1951,11 @@ export function AdminOperations({
                         {reviewAiMap[r.id].needsAttention && (
                           <Badge tone="danger">Cần chú ý / Xử lý gấp</Badge>
                         )}
+                        {reviewAiMap[r.id].imageChecked ? (
+                          <Badge tone="info">Đã soi cả ảnh đính kèm</Badge>
+                        ) : reviewAiMap[r.id].hasPhoto ? (
+                          <Badge tone="warning">Có ảnh — Admin kiểm tra trực tiếp</Badge>
+                        ) : null}
                       </div>
                       {reviewAiMap[r.id].flags.length > 0 && (
                         <ul className="mt-2 list-disc pl-4 text-destructive">

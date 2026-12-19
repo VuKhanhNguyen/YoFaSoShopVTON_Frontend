@@ -183,6 +183,7 @@ async function handle(
         path.includes("/images/") ||
         path === "/chat/images" ||
         path.startsWith("/chat/images/") ||
+        path.startsWith("/reviews/") ||
         path.endsWith("/pod-photo") ||
         path.endsWith("/deliver") ||
         path.endsWith("/mask/content") ||

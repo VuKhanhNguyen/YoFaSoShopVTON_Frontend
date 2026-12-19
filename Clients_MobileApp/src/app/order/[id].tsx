@@ -307,6 +307,7 @@ export default function OrderDetailScreen() {
       const tagsPrefix = `[Phom dáng: ${fitChoice} · Chất vải: ${fabricChoice}]`;
       const trimmed = reviewComment.trim();
       const fullComment = (trimmed ? `${tagsPrefix} ${trimmed}` : tagsPrefix).slice(0, 500);
+      let uploadedPhotoMissing = false;
       if (reviewPhotoUri) {
         const form = new FormData();
         form.append("orderLineId", selectedOrderLineId);
@@ -318,16 +319,17 @@ export default function OrderDetailScreen() {
         if (Platform.OS === "web") {
           const res = await fetch(reviewPhotoUri);
           const blob = await res.blob();
-          form.append("photo", blob, fileName);
+          form.append("file", blob, fileName);
         } else {
           try {
             const file = new ExpoFile(reviewPhotoUri);
-            form.append("photo", file as unknown as Blob, fileName);
+            form.append("file", file as unknown as Blob, fileName);
           } catch {
-            form.append("photo", { uri: reviewPhotoUri, type: mimeType, name: fileName } as any);
+            form.append("file", { uri: reviewPhotoUri, type: mimeType, name: fileName } as any);
           }
         }
-        await api("/reviews", "POST", form);
+        const created = await api<{ reviewId?: string; photoUrl?: string | null }>("/reviews", "POST", form);
+        uploadedPhotoMissing = !created?.photoUrl;
       } else {
         await api("/reviews", "POST", {
           orderLineId: selectedOrderLineId,
@@ -340,7 +342,11 @@ export default function OrderDetailScreen() {
       setReviewPhotoMime(null);
       setReviewComment("");
       state.reload();
-      showToast("Đã gửi đánh giá! Đang chờ shop duyệt hiển thị.");
+      showToast(
+        uploadedPhotoMissing
+          ? "Đã gửi đánh giá nhưng máy chủ chưa nhận được ảnh đính kèm."
+          : "Đã gửi đánh giá! Đang chờ shop duyệt hiển thị."
+      );
     } catch (e: any) {
       setReviewError(e?.message || "Gửi đánh giá thất bại. Vui lòng thử lại.");
     } finally {
