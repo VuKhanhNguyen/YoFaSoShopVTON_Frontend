@@ -431,6 +431,27 @@ export function AdminOperations({
     return base;
   };
 
+  const getPaymentLockReason = (o: AdminOrder, curPay: string): string => {
+    if (curPay === "DA_HOAN_TIEN") return "Đơn hàng đã hoàn tiền xong.";
+    if (curPay === "DA_THANH_TOAN") {
+      return "Đã chốt thanh toán (chỉ cho phép hoàn tiền khi đơn bị hủy hoặc trả hàng).";
+    }
+    if (o.paymentMethod === "VIETQR_CHUYEN_KHOAN_ONLINE") {
+      return "Chỉ xác nhận thanh toán VietQR khi đơn đang ở trạng thái Chờ xác nhận.";
+    }
+    return "Đơn COD tự động chốt thanh toán khi giao hàng thành công.";
+  };
+
+  const getOrderStatusLockReason = (o: AdminOrder): string => {
+    if (o.channel === "TAI_QUAY_POS") return "Đơn bán tại quầy POS đã hoàn tất, không thể đổi trạng thái.";
+    if (o.status === "HOAN_TAT" && o.settlementStatus) {
+      return "Đơn đã chốt đối soát công nợ, không thể mở lại trạng thái.";
+    }
+    if (o.status === "DA_HUY") return "Đơn hàng đã hủy, không thể thay đổi trạng thái.";
+    if (o.status === "TRA_HANG") return "Hàng hoàn đã được tiếp nhận về kho.";
+    return "Trạng thái hiện tại không có bước chuyển tiếp khả dụng.";
+  };
+
   const openStatusModal = (next: StatusModalState) => {
     setModalReason("");
     setModalTxRef("");
@@ -1324,19 +1345,30 @@ export function AdminOperations({
                         const payOpts = getPaymentStatusOptions(o);
                         const curPay = o.paymentStatus || (o.paid ? "DA_THANH_TOAN" : "CHUA_THANH_TOAN");
                         const canChange = payOpts.length > 1;
+                        const toneClass =
+                          curPay === "DA_HOAN_TIEN"
+                            ? "border-info/40 bg-info-subtle text-info"
+                            : o.paid
+                            ? "border-success/40 bg-success-subtle text-success"
+                            : "border-warning/40 bg-warning-subtle text-warning";
+                        if (!canChange) {
+                          return (
+                            <span
+                              title={getPaymentLockReason(o, curPay)}
+                              className={`inline-flex h-8 max-w-[165px] cursor-default items-center rounded-md border px-2.5 text-xs font-semibold ${toneClass}`}
+                            >
+                              <span className="truncate">{vnLabel(curPay)}</span>
+                            </span>
+                          );
+                        }
                         return (
                           <select
                             aria-label={`Trạng thái thanh toán đơn ${o.id}`}
-                            disabled={!canChange || updatingOrderId === o.id}
+                            title="Chọn để cập nhật trạng thái thanh toán"
+                            disabled={updatingOrderId === o.id}
                             value={curPay}
                             onChange={(e) => handlePaymentStatusSelect(o, e.target.value)}
-                            className={`h-8 max-w-[165px] rounded-md border px-2 text-xs font-semibold outline-none transition-colors disabled:cursor-default disabled:opacity-90 ${
-                              curPay === "DA_HOAN_TIEN"
-                                ? "border-info/40 bg-info-subtle text-info"
-                                : o.paid
-                                ? "border-success/40 bg-success-subtle text-success"
-                                : "border-warning/40 bg-warning-subtle text-warning"
-                            }`}
+                            className={`h-8 max-w-[165px] cursor-pointer rounded-md border px-2 text-xs font-semibold outline-none transition-colors hover:brightness-95 focus:ring-2 focus:ring-ring/30 disabled:cursor-wait disabled:opacity-70 ${toneClass}`}
                           >
                             {payOpts.map((opt) => (
                               <option key={opt.value} value={opt.value}>
@@ -1351,19 +1383,30 @@ export function AdminOperations({
                       {(() => {
                         const orderOpts = getOrderStatusOptions(o);
                         const canChange = orderOpts.length > 1;
+                        const toneClass =
+                          o.status === "DA_HUY" || o.status === "TRA_HANG"
+                            ? "border-destructive/40 bg-danger-subtle text-destructive"
+                            : o.status === "HOAN_TAT"
+                            ? "border-success/40 bg-success-subtle text-success"
+                            : "border-border bg-surface text-foreground";
+                        if (!canChange) {
+                          return (
+                            <span
+                              title={getOrderStatusLockReason(o)}
+                              className={`inline-flex h-8 max-w-[175px] cursor-default items-center rounded-md border px-2.5 text-xs font-semibold ${toneClass}`}
+                            >
+                              <span className="truncate">{STATUS[o.status]}</span>
+                            </span>
+                          );
+                        }
                         return (
                           <select
                             aria-label={`Trạng thái đơn hàng ${o.id}`}
-                            disabled={!canChange || updatingOrderId === o.id}
+                            title="Chọn để chuyển trạng thái đơn hàng"
+                            disabled={updatingOrderId === o.id}
                             value={o.status}
                             onChange={(e) => void handleOrderStatusSelect(o, e.target.value)}
-                            className={`h-8 max-w-[175px] rounded-md border px-2 text-xs font-semibold outline-none transition-colors disabled:cursor-default disabled:opacity-90 ${
-                              o.status === "DA_HUY" || o.status === "TRA_HANG"
-                                ? "border-destructive/40 bg-danger-subtle text-destructive"
-                                : o.status === "HOAN_TAT"
-                                ? "border-success/40 bg-success-subtle text-success"
-                                : "border-border bg-surface text-foreground"
-                            }`}
+                            className={`h-8 max-w-[175px] cursor-pointer rounded-md border px-2 text-xs font-semibold outline-none transition-colors hover:brightness-95 focus:ring-2 focus:ring-ring/30 disabled:cursor-wait disabled:opacity-70 ${toneClass}`}
                           >
                             {orderOpts.map((opt) => (
                               <option key={opt.value} value={opt.value}>
