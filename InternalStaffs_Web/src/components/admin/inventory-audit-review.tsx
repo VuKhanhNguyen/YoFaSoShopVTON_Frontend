@@ -1,25 +1,60 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { TablePagination } from "./shared";
 import { useResource } from "@/hooks/use-resource";
 import { api, requestKey } from "@/lib/api";
 import { pushToast } from "@/lib/feedback";
 import { exportStockSlipPdf } from "@/lib/receipt-pdf";
 
+type AuditStatus = "PENDING" | "APPROVED" | "REJECTED";
+type AuditStatusFilter = "ALL" | AuditStatus;
+
 type Audit = {
   id: string;
   reason: string;
   author: string;
-  status: "PENDING" | "APPROVED" | "REJECTED";
+  status: AuditStatus;
   lines: { variantId: string; book: number; counted: number }[];
 };
+
+const AUDIT_PAGE_SIZE = 5;
 
 export function InventoryAuditReview({ onApproved }: { onApproved: () => void }) {
   const audits = useResource<Audit[]>("/staff/inventory/audits");
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState<{ body: string; key: string }>();
+  const [statusFilter, setStatusFilter] = useState<AuditStatusFilter>("ALL");
+  const [auditPage, setAuditPage] = useState(1);
+
+  const allAudits = useMemo(() => audits.data ?? [], [audits.data]);
+  const statusCounts = useMemo(() => {
+    const counts = { ALL: allAudits.length, PENDING: 0, APPROVED: 0, REJECTED: 0 };
+    for (const a of allAudits) {
+      counts[a.status] += 1;
+    }
+    return counts;
+  }, [allAudits]);
+
+  const filteredAudits = useMemo(
+    () =>
+      statusFilter === "ALL"
+        ? allAudits
+        : allAudits.filter((a) => a.status === statusFilter),
+    [allAudits, statusFilter],
+  );
+  const totalAuditPages = Math.max(1, Math.ceil(filteredAudits.length / AUDIT_PAGE_SIZE));
+  const safeAuditPage = Math.min(auditPage, totalAuditPages);
+  const paginatedAudits = useMemo(
+    () =>
+      filteredAudits.slice(
+        (safeAuditPage - 1) * AUDIT_PAGE_SIZE,
+        safeAuditPage * AUDIT_PAGE_SIZE,
+      ),
+    [filteredAudits, safeAuditPage],
+  );
 
   async function receive(form: HTMLFormElement) {
     const fields = new FormData(form);
@@ -98,10 +133,41 @@ export function InventoryAuditReview({ onApproved }: { onApproved: () => void })
           <Button type="submit" disabled={busy}>Xác nhận nhập kho</Button>
         </form>
       </details>
+
+      {allAudits.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 pt-1" role="tablist" aria-label="Lọc trạng thái phiếu kiểm kê">
+          {(
+            [
+              ["ALL", `Tất cả (${statusCounts.ALL})`],
+              ["PENDING", `Chờ duyệt (${statusCounts.PENDING})`],
+              ["APPROVED", `Đã ghi sổ (${statusCounts.APPROVED})`],
+              ["REJECTED", `Yêu cầu đếm lại (${statusCounts.REJECTED})`],
+            ] as const
+          ).map(([key, label]) => (
+            <Button
+              key={key}
+              type="button"
+              size="sm"
+              variant={statusFilter === key ? "default" : "outline"}
+              className="h-8 rounded-full px-3 text-xs font-semibold"
+              onClick={() => {
+                setStatusFilter(key);
+                setAuditPage(1);
+              }}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+      )}
+
       {audits.loading && <p>Đang tải phiếu kiểm kê…</p>}
       {audits.error && <p role="alert">{audits.error} <Button onClick={audits.reload}>Thử lại</Button></p>}
-      {audits.data?.length === 0 && <p>Chưa có phiếu kiểm kê.</p>}
-      {audits.data?.map((audit) => (
+      {!audits.loading && allAudits.length === 0 && <p>Chưa có phiếu kiểm kê.</p>}
+      {!audits.loading && allAudits.length > 0 && filteredAudits.length === 0 && (
+        <p className="py-3 text-sm text-muted-foreground">Không có phiếu kiểm kê phù hợp bộ lọc.</p>
+      )}
+      {paginatedAudits.map((audit) => (
         <details key={audit.id} className="rounded border border-border p-2">
           <summary>{audit.id} · {audit.author} · {{ PENDING: "Chờ duyệt", APPROVED: "Đã ghi sổ", REJECTED: "Yêu cầu đếm lại" }[audit.status]}</summary>
           <p className="my-2">{audit.reason}</p>
@@ -121,6 +187,14 @@ export function InventoryAuditReview({ onApproved }: { onApproved: () => void })
           </div>
         </details>
       ))}
+      <TablePagination
+        page={safeAuditPage}
+        totalPages={totalAuditPages}
+        totalItems={filteredAudits.length}
+        pageSize={AUDIT_PAGE_SIZE}
+        onPageChange={setAuditPage}
+        unit="phiếu kiểm kê"
+      />
     </section>
   );
 }
