@@ -199,6 +199,10 @@ export function Governance({
   const [carrierTrackingTpl, setCarrierTrackingTpl] = useState("");
   const [savingCarrier, setSavingCarrier] = useState(false);
   const [deleteCarrierTarget, setDeleteCarrierTarget] = useState<CarrierPartner | null>(null);
+  const [carrierSearch, setCarrierSearch] = useState("");
+  const [carrierStatusFilter, setCarrierStatusFilter] = useState<"ALL" | "ACTIVE" | "INACTIVE">("ALL");
+  const [carrierPage, setCarrierPage] = useState(1);
+  const CARRIER_PAGE_SIZE = 10;
   const [loadingStaff, setLoadingStaff] = useState(false);
   const [staffSearch, setStaffSearch] = useState("");
   const [staffPage, setStaffPage] = useState(1);
@@ -229,10 +233,14 @@ export function Governance({
   const [codSettlements, setCodSettlements] = useState<AdminCodSettlement[]>([]);
   const [loadingCodSettlements, setLoadingCodSettlements] = useState(false);
   const [processingSettlementId, setProcessingSettlementId] = useState<string | null>(null);
+  const [codPage, setCodPage] = useState(1);
+  const COD_PAGE_SIZE = 8;
 
   // Damaged / Liquidation Inventory state
   const [damagedItems, setDamagedItems] = useState<DamagedInventoryItem[]>([]);
   const [loadingDamaged, setLoadingDamaged] = useState(false);
+  const [damagedPage, setDamagedPage] = useState(1);
+  const DAMAGED_PAGE_SIZE = 8;
   const [damagedModalItem, setDamagedModalItem] = useState<DamagedInventoryItem | null>(null);
   const [damagedAction, setDamagedAction] = useState<"PHUC_HOI_TON_KHO" | "DA_THANH_LY" | "DA_XUAT_HUY">("PHUC_HOI_TON_KHO");
   const [damagedRecoveredAmount, setDamagedRecoveredAmount] = useState("");
@@ -869,6 +877,41 @@ export function Governance({
     safeStaffPage * STAFF_PAGE_SIZE
   );
 
+  const filteredCarriers = carriers.filter((c) => {
+    const matchStatus =
+      carrierStatusFilter === "ALL" ||
+      (carrierStatusFilter === "ACTIVE" ? c.active : !c.active);
+    const matchSearch = matchesAny(
+      carrierSearch,
+      c.id,
+      c.name,
+      c.contactPhone,
+      c.trackingUrlTemplate,
+      vnLabel(c.serviceType),
+    );
+    return matchStatus && matchSearch;
+  });
+  const totalCarrierPages = Math.max(1, Math.ceil(filteredCarriers.length / CARRIER_PAGE_SIZE));
+  const safeCarrierPage = Math.min(carrierPage, totalCarrierPages);
+  const paginatedCarriers = filteredCarriers.slice(
+    (safeCarrierPage - 1) * CARRIER_PAGE_SIZE,
+    safeCarrierPage * CARRIER_PAGE_SIZE
+  );
+
+  const totalCodPages = Math.max(1, Math.ceil(codSettlements.length / COD_PAGE_SIZE));
+  const safeCodPage = Math.min(codPage, totalCodPages);
+  const paginatedCodSettlements = codSettlements.slice(
+    (safeCodPage - 1) * COD_PAGE_SIZE,
+    safeCodPage * COD_PAGE_SIZE
+  );
+
+  const totalDamagedPages = Math.max(1, Math.ceil(damagedItems.length / DAMAGED_PAGE_SIZE));
+  const safeDamagedPage = Math.min(damagedPage, totalDamagedPages);
+  const paginatedDamagedItems = damagedItems.slice(
+    (safeDamagedPage - 1) * DAMAGED_PAGE_SIZE,
+    safeDamagedPage * DAMAGED_PAGE_SIZE
+  );
+
   const cashierOptions = useMemo(() => {
     const names = new Set<string>();
     shifts.forEach((s) => {
@@ -1162,7 +1205,7 @@ export function Governance({
                   </tr>
                 </thead>
                 <tbody>
-                  {codSettlements.map((cs) => (
+                  {paginatedCodSettlements.map((cs) => (
                     <tr key={cs.id}>
                       <td>
                         <p className="font-mono text-xs font-bold text-foreground">
@@ -1244,6 +1287,14 @@ export function Governance({
                 </tbody>
               </table>
             </div>
+            <TablePagination
+              page={safeCodPage}
+              totalPages={totalCodPages}
+              totalItems={codSettlements.length}
+              pageSize={COD_PAGE_SIZE}
+              onPageChange={setCodPage}
+              unit="phiếu COD"
+            />
           </div>
         </>
       )}
@@ -1305,7 +1356,7 @@ export function Governance({
                   </tr>
                 </thead>
                 <tbody>
-                  {damagedItems.map((item) => (
+                  {paginatedDamagedItems.map((item) => (
                     <tr key={item.id}>
                       <td>
                         <p className="font-mono text-xs font-bold text-foreground">
@@ -1380,6 +1431,14 @@ export function Governance({
                 </tbody>
               </table>
             </div>
+            <TablePagination
+              page={safeDamagedPage}
+              totalPages={totalDamagedPages}
+              totalItems={damagedItems.length}
+              pageSize={DAMAGED_PAGE_SIZE}
+              onPageChange={setDamagedPage}
+              unit="lô hàng lỗi"
+            />
           </div>
           <div className="mb-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_200px]">
             <div className="relative">
@@ -1769,6 +1828,35 @@ export function Governance({
             </div>
           </div>
 
+          <div className="mb-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_220px]">
+            <div className="relative">
+              <Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+              <input
+                aria-label="Tìm đối tác vận chuyển"
+                className={`${inputClass} pl-9`}
+                placeholder="Tìm theo mã, tên đối tác, hotline, phạm vi phục vụ..."
+                value={carrierSearch}
+                onChange={(e) => {
+                  setCarrierSearch(e.target.value);
+                  setCarrierPage(1);
+                }}
+              />
+            </div>
+            <select
+              aria-label="Lọc trạng thái hợp tác đối tác"
+              className={inputClass}
+              value={carrierStatusFilter}
+              onChange={(e) => {
+                setCarrierStatusFilter(e.target.value as "ALL" | "ACTIVE" | "INACTIVE");
+                setCarrierPage(1);
+              }}
+            >
+              <option value="ALL">Tất cả trạng thái</option>
+              <option value="ACTIVE">Đang hợp tác</option>
+              <option value="INACTIVE">Ngừng hợp tác</option>
+            </select>
+          </div>
+
           <div className="overflow-x-auto rounded-md border border-border bg-surface">
             <table className="admin-table">
               <thead>
@@ -1783,7 +1871,7 @@ export function Governance({
                 </tr>
               </thead>
               <tbody>
-                {carriers.map((c) => (
+                {paginatedCarriers.map((c) => (
                   <tr key={c.id}>
                     <td>
                       <p className="font-semibold text-foreground">{c.name}</p>
@@ -1846,16 +1934,28 @@ export function Governance({
                     </td>
                   </tr>
                 ))}
-                {carriers.length === 0 && (
+                {filteredCarriers.length === 0 && (
                   <tr>
                     <td colSpan={7} className="py-8 text-center text-muted-foreground">
-                      {loadingCarriers ? "Đang tải danh sách đối tác vận chuyển..." : "Chưa có đối tác vận chuyển nào."}
+                      {loadingCarriers
+                        ? "Đang tải danh sách đối tác vận chuyển..."
+                        : carriers.length === 0
+                        ? "Chưa có đối tác vận chuyển nào."
+                        : "Không tìm thấy đối tác vận chuyển phù hợp bộ lọc."}
                     </td>
                   </tr>
                 )}
               </tbody>
             </table>
           </div>
+          <TablePagination
+            page={safeCarrierPage}
+            totalPages={totalCarrierPages}
+            totalItems={filteredCarriers.length}
+            pageSize={CARRIER_PAGE_SIZE}
+            onPageChange={setCarrierPage}
+            unit="đối tác"
+          />
           </>
           )}
         </>

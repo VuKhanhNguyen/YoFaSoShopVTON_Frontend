@@ -204,6 +204,61 @@ export function auditSummary(items: AuditItem[], counts: Record<string, number>)
 
 export const LOW_STOCK_THRESHOLD = 5;
 
+export type AuditCountFilter = "all" | "uncounted" | "matched" | "mismatched";
+export type AuditStockLevelFilter = "all" | "zero" | "low" | "in_stock";
+
+export interface AuditFilterCriteria {
+  searchQuery: string;
+  status: AuditCountFilter;
+  shelf: string;
+  size: string;
+  color: string;
+  stockLevel: AuditStockLevelFilter;
+}
+
+export function filterAuditItems(
+  items: AuditItem[],
+  counts: Record<string, number>,
+  criteria: AuditFilterCriteria,
+  textMatcher: (query: string, ...fields: (string | undefined)[]) => boolean,
+): AuditItem[] {
+  const q = criteria.searchQuery.trim();
+  return items.filter((item) => {
+    if (q && !textMatcher(q, item.ten, item.sku, item.ke, item.mau, item.size)) {
+      return false;
+    }
+    if (criteria.shelf !== "ALL" && item.ke !== criteria.shelf) {
+      return false;
+    }
+    if (criteria.size !== "ALL" && item.size !== criteria.size) {
+      return false;
+    }
+    if (criteria.color !== "ALL" && item.mau !== criteria.color) {
+      return false;
+    }
+    if (criteria.stockLevel === "zero" && item.book !== 0) {
+      return false;
+    }
+    if (criteria.stockLevel === "low" && !(item.book > 0 && item.book <= LOW_STOCK_THRESHOLD)) {
+      return false;
+    }
+    if (criteria.stockLevel === "in_stock" && item.book <= LOW_STOCK_THRESHOLD) {
+      return false;
+    }
+    const c = counts[item.sku];
+    const hasCount = c !== undefined && !Number.isNaN(c);
+    if (criteria.status === "uncounted") return !hasCount;
+    if (criteria.status === "matched") return hasCount && variance(item.book, c) === 0;
+    if (criteria.status === "mismatched") return hasCount && variance(item.book, c) !== 0;
+    return true;
+  });
+}
+
+export function findAuditItemPage(items: AuditItem[], sku: string, pageSize: number): number | null {
+  const idx = items.findIndex((it) => it.sku === sku);
+  return idx === -1 ? null : Math.floor(idx / Math.max(1, pageSize)) + 1;
+}
+
 /** Danh sách biến thể chạm ngưỡng tồn an toàn. */
 export function lowStock(products: BienThe[], threshold = LOW_STOCK_THRESHOLD): BienThe[] {
   return products.filter((p) => p.ton > 0 && p.ton <= threshold);

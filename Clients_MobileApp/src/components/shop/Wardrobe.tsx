@@ -1,5 +1,5 @@
-import { memo, useCallback, useEffect, useState } from "react";
-import { AppState, ScrollView, StyleSheet, Text, View } from "react-native";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AppState, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { router, useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import Animated, {
@@ -18,10 +18,37 @@ import { ShopHeader } from "./ShopHeader";
 import { useSession } from "@/lib/session";
 import { isPending, statusLabel, type TryOnSession } from "@/lib/try-on";
 import { Colors, Radii, Shadows } from "@/constants/theme";
-import { Button, EmptyState, State } from "./ui";
+import { EmptyState, State } from "./ui";
 import { ScalePressable } from "./MotionPrimitives";
 
-const PAGE_SIZE = 20;
+const PAGE_SIZE = 8;
+
+type WardrobeStatusFilter = "ALL" | "COMPLETED" | "PENDING" | "FAILED";
+type PagedTryOnResponse = {
+  items: TryOnSession[];
+  page: number;
+  size: number;
+  total: number;
+  totalPages: number;
+};
+type WardrobeResponse = TryOnSession[] | PagedTryOnResponse;
+
+const STATUS_FILTERS: { key: WardrobeStatusFilter; label: string }[] = [
+  { key: "ALL", label: "Tất cả" },
+  { key: "COMPLETED", label: "Hoàn tất" },
+  { key: "PENDING", label: "Đang xử lý" },
+  { key: "FAILED", label: "Cần kiểm tra" },
+];
+
+function buildPageNumbers(currentOneBased: number, totalPages: number): (number | "...")[] {
+  return Array.from({ length: totalPages }, (_, i) => i + 1)
+    .filter((p) => p === 1 || p === totalPages || Math.abs(p - currentOneBased) <= 1)
+    .reduce<(number | "...")[]>((acc, p, idx, arr) => {
+      if (idx > 0 && p - arr[idx - 1] > 1) acc.push("...");
+      acc.push(p);
+      return acc;
+    }, []);
+}
 
 const PendingPulseDot = memo(function PendingPulseDot({ active }: { active: boolean }) {
   const reducedMotion = useReducedMotion();
@@ -60,14 +87,65 @@ function scoreTone(score: number) {
 
 export const Wardrobe = memo(function Wardrobe() {
   const { user } = useSession();
+  const scrollRef = useRef<ScrollView>(null);
   const [page, setPage] = useState(0);
-  const state = useResource<TryOnSession[]>(user ? "/try-on/sessions?size=" + PAGE_SIZE + "&page=" + page : null);
+  const [statusFilter, setStatusFilter] = useState<WardrobeStatusFilter>("ALL");
+  const requestPath = user
+    ? `/try-on/sessions?paged=true&size=${PAGE_SIZE}&page=${page}` +
+      (statusFilter !== "ALL" ? `&status=${statusFilter}` : "")
+    : null;
+  const state = useResource<WardrobeResponse>(requestPath);
   const { reload, reloadIfStale } = state;
   const [focused, setFocused] = useState(false);
   const [foreground, setForeground] = useState(AppState.currentState === "active");
+
+  const { items, total, totalPages, hasNext } = useMemo(() => {
+    const raw = state.data;
+    if (Array.isArray(raw)) {
+      return {
+        items: raw,
+        total: null as number | null,
+        totalPages: null as number | null,
+        hasNext: raw.length === PAGE_SIZE,
+      };
+    }
+    if (raw && Array.isArray(raw.items)) {
+      const safeTotalPages = Math.max(1, Number(raw.totalPages) || 1);
+      return {
+        items: raw.items,
+        total: Number(raw.total) || 0,
+        totalPages: safeTotalPages,
+        hasNext: page + 1 < safeTotalPages,
+      };
+    }
+    return {
+      items: [] as TryOnSession[],
+      total: null as number | null,
+      totalPages: null as number | null,
+      hasNext: false,
+    };
+  }, [state.data, page]);
+
+  const goToPage = useCallback(
+    (nextPage: number) => {
+      const maxPage = totalPages != null ? Math.max(0, totalPages - 1) : Math.max(0, nextPage);
+      const clamped = Math.max(0, Math.min(nextPage, maxPage));
+      if (clamped === page) return;
+      setPage(clamped);
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
+    },
+    [page, totalPages],
+  );
+
+  const selectFilter = useCallback((next: WardrobeStatusFilter) => {
+    setStatusFilter(next);
+    setPage(0);
+    scrollRef.current?.scrollTo({ y: 0, animated: true });
+  }, []);
+
   const hasPendingRef = useCallback(
-    () => Boolean(state.data?.some((item) => isPending(item.status))),
-    [state.data],
+    () => Boolean(items.some((item) => isPending(item.status))),
+    [items],
   );
 
   useFocusEffect(useCallback(() => {
@@ -89,10 +167,19 @@ export const Wardrobe = memo(function Wardrobe() {
   }, [focused, reload, user]);
 
   useEffect(() => {
-    if (!user || !focused || !foreground || state.loading || !state.data?.some(item => isPending(item.status))) return;
+    if (!user || !focused || !foreground || state.loading || !items.some(item => isPending(item.status))) return;
     const timer = setTimeout(reload, state.error ? 12000 : 3500);
     return () => clearTimeout(timer);
-  }, [user, focused, foreground, state.data, state.loading, state.error, reload]);
+  }, [user, focused, foreground, items, state.loading, state.error, reload]);
+
+  const showPaginationBar = items.length > 0 || page > 0;
+  const showPaginationControls = (totalPages != null && totalPages > 1) || page > 0 || hasNext;
+  const startItem = page * PAGE_SIZE + 1;
+  const endItem = total != null ? Math.min((page + 1) * PAGE_SIZE, total) : page * PAGE_SIZE + items.length;
+  const pageButtons = useMemo(
+    () => (totalPages != null ? buildPageNumbers(page + 1, totalPages) : []),
+    [page, totalPages],
+  );
 
   return (
     <View style={st.page}>
@@ -103,8 +190,18 @@ export const Wardrobe = memo(function Wardrobe() {
       />
 
       <ScrollView
+        ref={scrollRef}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={st.scrollContent}
+        refreshControl={
+          user ? (
+            <RefreshControl
+              refreshing={Boolean(state.data) && state.loading}
+              onRefresh={reload}
+              tintColor={Colors.primary}
+            />
+          ) : undefined
+        }
       >
         <View style={st.titleBanner}>
           <View style={st.titleRow}>
@@ -126,6 +223,29 @@ export const Wardrobe = memo(function Wardrobe() {
           />
         ) : (
           <>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={st.filterRow}
+            >
+              {STATUS_FILTERS.map((opt) => {
+                const active = statusFilter === opt.key;
+                return (
+                  <Pressable
+                    key={opt.key}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    onPress={() => selectFilter(opt.key)}
+                    style={[st.filterChip, active && st.filterChipActive]}
+                  >
+                    <Text style={[st.filterChipText, active && st.filterChipTextActive]}>
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+
             <State
               loading={!state.data && state.loading}
               error={state.error}
@@ -134,17 +254,33 @@ export const Wardrobe = memo(function Wardrobe() {
               skeletonCount={4}
             />
 
-            {state.data?.length === 0 && (
-              <EmptyState
-                title="Tủ đồ VTON còn trống"
-                body="Hãy chọn một sản phẩm yêu thích và bấm Thử đồ để xem phối cảnh thực tế."
-                cta="Mở phòng thử đồ"
-                onCta={() => router.push("/try-on")}
-              />
+            {!state.loading && state.data !== undefined && items.length === 0 && (
+              page > 0 ? (
+                <EmptyState
+                  title="Trang này chưa có phiên thử đồ"
+                  body="Danh sách có thể vừa thay đổi. Quay về trang đầu để xem các phiên mới nhất."
+                  cta="Về trang đầu"
+                  onCta={() => goToPage(0)}
+                />
+              ) : statusFilter !== "ALL" ? (
+                <EmptyState
+                  title="Không có phiên thử đồ phù hợp"
+                  body="Chưa có phiên thử đồ nào thuộc trạng thái đang chọn."
+                  cta="Xem tất cả"
+                  onCta={() => selectFilter("ALL")}
+                />
+              ) : (
+                <EmptyState
+                  title="Tủ đồ VTON còn trống"
+                  body="Hãy chọn một sản phẩm yêu thích và bấm Thử đồ để xem phối cảnh thực tế."
+                  cta="Mở phòng thử đồ"
+                  onCta={() => router.push("/try-on")}
+                />
+              )
             )}
 
             <View style={st.grid}>
-              {state.data?.map(item => {
+              {items.map(item => {
                 const pending = isPending(item.status);
                 const tone = item.score != null ? scoreTone(item.score) : null;
                 return (
@@ -193,10 +329,105 @@ export const Wardrobe = memo(function Wardrobe() {
               })}
             </View>
 
-            {(page > 0 || state.data?.length === PAGE_SIZE) && (
-              <View style={st.paginationRow}>
-                {page > 0 && <Button secondary title="Trang trước" onPress={() => setPage(page - 1)} style={{ flex: 1 }} />}
-                {state.data?.length === PAGE_SIZE && <Button secondary title="Trang sau" onPress={() => setPage(page + 1)} style={{ flex: 1 }} />}
+            {showPaginationBar && (
+              <View style={st.paginationCard}>
+                <Text style={st.paginationSummary}>
+                  {total != null && total > 0
+                    ? `Hiển thị ${startItem}–${endItem} / ${total} phiên${totalPages && totalPages > 1 ? ` · Trang ${page + 1}/${totalPages}` : ""}`
+                    : `Trang ${page + 1}`}
+                </Text>
+
+                {showPaginationControls && (
+                  <View style={st.paginationControls}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Trang trước"
+                      disabled={page === 0 || state.loading}
+                      onPress={() => goToPage(page - 1)}
+                      style={[
+                        st.pageNavBtn,
+                        (page === 0 || state.loading) && st.pageBtnDisabled,
+                      ]}
+                    >
+                      <Ionicons
+                        name="chevron-back"
+                        size={16}
+                        color={page === 0 || state.loading ? Colors.textMuted : Colors.primary}
+                      />
+                      <Text
+                        style={[
+                          st.pageNavText,
+                          (page === 0 || state.loading) && st.pageNavTextDisabled,
+                        ]}
+                      >
+                        Trước
+                      </Text>
+                    </Pressable>
+
+                    <View style={st.pageNumbersRow}>
+                      {totalPages != null ? (
+                        pageButtons.map((entry, idx) =>
+                          entry === "..." ? (
+                            <Text key={`ellipsis-${idx}`} style={st.pageEllipsis}>
+                              …
+                            </Text>
+                          ) : (
+                            <Pressable
+                              key={entry}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Trang ${entry}`}
+                              accessibilityState={{ selected: page + 1 === entry }}
+                              disabled={state.loading}
+                              onPress={() => goToPage(entry - 1)}
+                              style={[
+                                st.pageNumBtn,
+                                page + 1 === entry && st.pageNumBtnActive,
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  st.pageNumText,
+                                  page + 1 === entry && st.pageNumTextActive,
+                                ]}
+                              >
+                                {entry}
+                              </Text>
+                            </Pressable>
+                          ),
+                        )
+                      ) : (
+                        <View style={[st.pageNumBtn, st.pageNumBtnActive]}>
+                          <Text style={[st.pageNumText, st.pageNumTextActive]}>{page + 1}</Text>
+                        </View>
+                      )}
+                    </View>
+
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Trang sau"
+                      disabled={!hasNext || state.loading}
+                      onPress={() => goToPage(page + 1)}
+                      style={[
+                        st.pageNavBtn,
+                        (!hasNext || state.loading) && st.pageBtnDisabled,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          st.pageNavText,
+                          (!hasNext || state.loading) && st.pageNavTextDisabled,
+                        ]}
+                      >
+                        Sau
+                      </Text>
+                      <Ionicons
+                        name="chevron-forward"
+                        size={16}
+                        color={!hasNext || state.loading ? Colors.textMuted : Colors.primary}
+                      />
+                    </Pressable>
+                  </View>
+                )}
               </View>
             )}
           </>
@@ -211,21 +442,11 @@ const st = StyleSheet.create({
     flex: 1,
     backgroundColor: Colors.canvas,
   },
-  newTryBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: Colors.champagneSubtle,
-    borderWidth: 1,
-    borderColor: "rgba(197, 168, 128, 0.45)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
   scrollContent: {
     paddingHorizontal: 16,
     paddingTop: 14,
     paddingBottom: 112,
-    gap: 16,
+    gap: 14,
   },
   titleBanner: {
     gap: 4,
@@ -260,6 +481,33 @@ const st = StyleSheet.create({
     fontSize: 12,
     fontFamily: "Jakarta",
     color: Colors.textSecondary,
+  },
+  filterRow: {
+    flexDirection: "row",
+    gap: 8,
+    paddingVertical: 2,
+  },
+  filterChip: {
+    minHeight: 36,
+    paddingHorizontal: 14,
+    borderRadius: Radii.full,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.borderHairline,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  filterChipActive: {
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
+  },
+  filterChipText: {
+    fontSize: 12,
+    fontFamily: "JakartaSemiBold",
+    color: Colors.textSecondary,
+  },
+  filterChipTextActive: {
+    color: "#FFFFFF",
   },
   grid: {
     flexDirection: "row",
@@ -350,9 +598,88 @@ const st = StyleSheet.create({
     fontFamily: "JakartaSemiBold",
     color: Colors.primary,
   },
-  paginationRow: {
+  paginationCard: {
+    marginTop: 4,
+    backgroundColor: Colors.surface,
+    borderRadius: Radii.lg,
+    borderWidth: 1,
+    borderColor: Colors.borderHairline,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    gap: 10,
+    ...Shadows.sm,
+  },
+  paginationSummary: {
+    fontSize: 12,
+    fontFamily: "Jakarta",
+    color: Colors.textSecondary,
+    textAlign: "center",
+  },
+  paginationControls: {
     flexDirection: "row",
-    gap: 12,
-    marginTop: 8,
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 6,
+  },
+  pageNavBtn: {
+    minHeight: 44,
+    paddingHorizontal: 10,
+    borderRadius: Radii.md,
+    borderWidth: 1,
+    borderColor: Colors.borderHairline,
+    backgroundColor: Colors.surface,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 2,
+  },
+  pageBtnDisabled: {
+    opacity: 0.45,
+    backgroundColor: Colors.surfaceMuted,
+  },
+  pageNavText: {
+    fontSize: 12,
+    fontFamily: "JakartaSemiBold",
+    color: Colors.primary,
+  },
+  pageNavTextDisabled: {
+    color: Colors.textMuted,
+  },
+  pageNumbersRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 4,
+    flex: 1,
+    flexWrap: "wrap",
+  },
+  pageNumBtn: {
+    minWidth: 38,
+    minHeight: 44,
+    paddingHorizontal: 8,
+    borderRadius: Radii.md,
+    borderWidth: 1,
+    borderColor: Colors.borderHairline,
+    backgroundColor: Colors.surface,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  pageNumBtnActive: {
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
+  },
+  pageNumText: {
+    fontSize: 12,
+    fontFamily: "Mono",
+    color: Colors.primary,
+  },
+  pageNumTextActive: {
+    color: "#FFFFFF",
+    fontWeight: "700",
+  },
+  pageEllipsis: {
+    paddingHorizontal: 2,
+    fontSize: 12,
+    color: Colors.textMuted,
   },
 });
