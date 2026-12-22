@@ -274,7 +274,7 @@ export function AiMaskInspectorDialog({
                   {onReanalyze && (
                     <Button size="sm" variant="outline" onClick={() => void onReanalyze()}>
                       <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
-                      Chạy bóc tách GPU
+                      Chạy bóc tách AI
                     </Button>
                   )}
                 </div>
@@ -364,7 +364,7 @@ export function AiMaskInspectorDialog({
         <div className="grid gap-4 rounded-lg border border-border bg-canvas p-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
           <div>
             <p className="text-xs font-semibold text-foreground">
-              Bảng màu trích xuất K-Means (lưu đủ danh sách vào <code className="font-mono">BangMauTrichXuat</code>)
+              Bảng màu trích xuất màu
             </p>
             <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
               {current.palette.map((c, idx) => (

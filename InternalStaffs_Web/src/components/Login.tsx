@@ -266,7 +266,7 @@ export function Login() {
                   <Store className="h-4 w-4" />
                 </span>
                 <div className="min-w-0">
-                  <p className="truncate text-xs font-semibold text-white">Thu ngân &amp; POS Đa kênh</p>
+                  <p className="truncate text-xs font-semibold text-white">Bán hàng đa kênh</p>
                   <p className="truncate font-mono text-[11px] text-white/60">Tích hợp VietQR Napas247</p>
                 </div>
               </div>
@@ -286,8 +286,8 @@ export function Login() {
                   <Package className="h-4 w-4" />
                 </span>
                 <div className="min-w-0">
-                  <p className="truncate text-xs font-semibold text-white">Kho bãi &amp; Tồn kho Realtime</p>
-                  <p className="truncate font-mono text-[11px] text-white/60">Đồng bộ tự động đa điểm</p>
+                  <p className="truncate text-xs font-semibold text-white">Tồn kho theo thời gian thực</p>
+                  <p className="truncate font-mono text-[11px] text-white/60">Đồng bộ tự động</p>
                 </div>
               </div>
 
