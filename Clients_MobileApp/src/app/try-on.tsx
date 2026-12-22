@@ -779,8 +779,6 @@ export default function TryOnScreen() {
               ? "Đang gửi yêu cầu…"
               : !user
               ? "Đăng nhập để thử đồ"
-              : mode === "shop"
-              ? "Bắt đầu ướm thử trên mẫu"
               : "Tạo ảnh thử đồ AI"
           }
           icon={<Ionicons name="sparkles" size={16} color={Colors.champagne} />}

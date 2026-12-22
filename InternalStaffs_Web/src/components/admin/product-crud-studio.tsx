@@ -3037,7 +3037,7 @@ export function ProductCrudStudio({
                         <p className="font-semibold text-foreground mt-0.5">{labelFor(VTON_CATEGORY_OPTIONS, detailProduct.vtonCategory)}</p>
                       </div>
                       <div>
-                        <span className="text-muted-foreground">Tiểu loại (DeepFashion2):</span>
+                        <span className="text-muted-foreground">Tiểu loại:</span>
                         <p className="font-semibold text-foreground mt-0.5">{labelFor(DEEPFASHION2_SUBTYPES, detailProduct.subtype)}</p>
                       </div>
                       <div>
@@ -3068,7 +3068,7 @@ export function ProductCrudStudio({
                   {/* Bảng màu trích xuất K-Means */}
                   {Boolean(detailProduct.extractedPalette) && (
                     <div className="rounded-xl border border-border bg-canvas/40 p-4 space-y-2">
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Bảng màu trích xuất K-Means</h4>
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Bảng màu trích xuất màu</h4>
                       <div className="flex flex-wrap gap-2">
                         {parseExtractedPalette(detailProduct.extractedPalette).flat().map((c, i) => (
                           <div key={i} className="flex items-center gap-1.5 rounded-md border border-border bg-canvas px-2 py-1 text-xs">
